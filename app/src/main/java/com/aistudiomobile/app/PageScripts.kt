@@ -116,7 +116,55 @@ internal object PageScripts {
           var TOP_OFFSET_PX = 170;        // reply start below the sticky prompt bubble
 
           var armedAt = 0;
-          var pin = null; // { turn, container, startedAt, lastGrowthAt, lastHeight, applying }
+          var pin = null; // { turn, scrollers, startedAt, lastGrowthAt, lastHeight, applying }
+          var applyingPin = false;
+
+          // Block the site's auto-scroll at the source. Counter-scrolling
+          // after the fact loses to the site's smooth-scroll animation, so
+          // while a reply is armed/generating, page-initiated scroll calls
+          // are no-ops. Our own pin sets applyingPin and passes through.
+          // Reader touch/wheel releases the pin (below), which turns the
+          // guard off and gives scrolling back immediately.
+          function guardActive() {
+            return !!pin || (armedAt > 0 && now() - armedAt < ARM_WINDOW_MS);
+          }
+          function installScrollGuard() {
+            try {
+              if (typeof Element !== 'undefined' && Element.prototype) {
+                ['scrollTo', 'scrollBy', 'scrollIntoView'].forEach(function (name) {
+                  var original = Element.prototype[name];
+                  if (typeof original !== 'function') return;
+                  Element.prototype[name] = function () {
+                    if (guardActive() && !applyingPin) return;
+                    return original.apply(this, arguments);
+                  };
+                });
+                var descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+                if (descriptor && descriptor.set && descriptor.configurable) {
+                  var originalSet = descriptor.set;
+                  var originalGet = descriptor.get;
+                  Object.defineProperty(Element.prototype, 'scrollTop', {
+                    configurable: true,
+                    enumerable: descriptor.enumerable,
+                    get: function () { return originalGet.call(this); },
+                    set: function (value) {
+                      if (guardActive() && !applyingPin && pin &&
+                          pin.scrollers.indexOf(this) >= 0) return;
+                      originalSet.call(this, value);
+                    }
+                  });
+                }
+              }
+              ['scrollTo', 'scrollBy'].forEach(function (name) {
+                var original = window[name];
+                if (typeof original !== 'function') return;
+                window[name] = function () {
+                  if (guardActive() && !applyingPin) return;
+                  return original.apply(window, arguments);
+                };
+              });
+            } catch (e) {}
+          }
           var knownTurns = new WeakSet();
           var baselineReady = false;
 
@@ -215,17 +263,17 @@ internal object PageScripts {
               pin = null; // reply finished; leave the view where it is
               return;
             }
+            applyingPin = true;
+            pin.applying = true;
             for (var i = 0; i < pin.scrollers.length; i++) {
               var scroller = pin.scrollers[i];
               var target = anchorScrollTop(scroller, pin.turn);
               if (Math.abs(scroller.scrollTop - target) > 2) {
-                pin.applying = true;
                 scroller.scrollTop = target;
               }
             }
-            if (pin.applying) {
-              requestAnimationFrame(function () { if (pin) pin.applying = false; });
-            }
+            applyingPin = false;
+            requestAnimationFrame(function () { if (pin) pin.applying = false; });
           }
 
           function startPin(turn) {
@@ -332,6 +380,7 @@ internal object PageScripts {
             observer.observe(document.documentElement, { childList: true, subtree: true });
           }
 
+          installScrollGuard();
           if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', begin, true);
           } else {

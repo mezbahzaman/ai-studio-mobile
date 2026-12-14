@@ -52,6 +52,20 @@ const sandbox = {
     addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
   },
 };
+class FakeElement {
+  scrollTo() { this.scrollTop = 9999; }
+  scrollBy() { this.scrollTop = 9999; }
+  scrollIntoView() { this.scrollTop = 9999; }
+}
+Object.defineProperty(FakeElement.prototype, 'scrollTop', {
+  configurable: true,
+  get() { return this._scrollTop || 0; },
+  set(v) { this._scrollTop = v; },
+});
+sandbox.Element = FakeElement;
+Object.setPrototypeOf(container, FakeElement.prototype);
+container._scrollTop = container.scrollTop;
+delete container.scrollTop;
 sandbox.window = sandbox;
 sandbox.window.top = sandbox;
 sandbox.window.getComputedStyle = () => ({ overflowY: 'auto' });
@@ -75,6 +89,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   model.offsetHeight = 900; // reply grows
   fireMutations();
   assert.strictEqual(container.scrollTop, 1230, 'holds pin while streaming');
+
+  // Site auto-scroll is blocked at the source while pinned.
+  container.scrollTo(0, 9999);
+  assert.strictEqual(container.scrollTop, 1230, 'guard blocks scrollTo');
+  container.scrollTop = 9999;
+  assert.strictEqual(container.scrollTop, 1230, 'guard blocks scrollTop set');
 
   // Thinking phase: no growth for >3s while Stop is present must NOT
   // release the pin (regression: pin expired before text streamed).
