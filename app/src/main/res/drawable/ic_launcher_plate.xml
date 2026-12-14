@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="@color/ic_launcher_background"
+        android:pathData="M0,0H108V108H0Z" />
+
+    <!-- The circular badge fills the visible 72 dp viewport. The layer behind
+         it extends to the corners for launchers that use a squarer mask. -->
+    <path
+        android:pathData="M54,18.5 A35.5,35.5 0,1 1,54,89.5 A35.5,35.5 0,1 1,54,18.5 Z"
+        android:strokeWidth="1">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="39"
+                android:centerY="31"
+                android:gradientRadius="75">
+                <item android:offset="0" android:color="#304050" />
+                <item android:offset="0.47" android:color="#243041" />
+                <item android:offset="1" android:color="#191F2B" />
+            </gradient>
+        </aapt:attr>
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="29"
+                android:startY="23"
+                android:endX="77"
+                android:endY="86">
+                <item android:offset="0" android:color="#556779" />
+                <item android:offset="0.54" android:color="#3A4857" />
+                <item android:offset="1" android:color="#292F3D" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

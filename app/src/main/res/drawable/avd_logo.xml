@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Static splash icon for API 24-30. The platform cannot run AVD splash
+    animations before API 31, so those versions get the finished mark.
+    The animated version is res/drawable-v31/avd_logo.xml.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+
+    <group
+        android:pivotX="96"
+        android:pivotY="96"
+        android:scaleX="0.64"
+        android:scaleY="0.64">
+
+        <path
+            android:pathData="M161.23,55.76 L79.92,98.11 C53.06,112.1 21.01,92.5 21.01,62.08 C21.01,39.66 39.09,21.49 61.38,21.5 L152.95,21.54 C171.83,21.54 177.99,47.04 161.23,55.76 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="18"
+                    android:startY="95"
+                    android:endX="175"
+                    android:endY="42">
+                    <item android:offset="0" android:color="#FF00B95C" />
+                    <item android:offset="0.30" android:color="#FF00B85D" />
+                    <item android:offset="0.40" android:color="#FF10A892" />
+                    <item android:offset="0.53" android:color="#FF2C8BEF" />
+                    <item android:offset="0.62" android:color="#FF3186FF" />
+                    <item android:offset="1" android:color="#FF3186FF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <path
+            android:pathData="M161.23,55.76 L79.92,98.11 C53.06,112.1 21.01,92.5 21.01,62.08 C21.01,39.66 39.09,21.49 61.38,21.5 L152.95,21.54 C171.83,21.54 177.99,47.04 161.23,55.76 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="radial"
+                    android:centerX="98"
+                    android:centerY="89"
+                    android:gradientRadius="26">
+                    <item android:offset="0" android:color="#99CBE75C" />
+                    <item android:offset="0.45" android:color="#38CBE75C" />
+                    <item android:offset="1" android:color="#00CBE75C" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <path
+            android:pathData="M30.77,136.24 L112.08,93.89 C138.94,79.9 170.99,99.5 170.99,129.92 C170.99,152.34 152.91,170.51 130.62,170.5 L39.05,170.46 C20.17,170.46 14.01,144.96 30.77,136.24 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="15"
+                    android:startY="150"
+                    android:endX="172"
+                    android:endY="132">
+                    <item android:offset="0" android:color="#FF3186FF" />
+                    <item android:offset="0.48" android:color="#FF4A87EF" />
+                    <item android:offset="1" android:color="#FFFC413C" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <path
+            android:pathData="M30.77,136.24 L112.08,93.89 C138.94,79.9 170.99,99.5 170.99,129.92 C170.99,152.34 152.91,170.51 130.62,170.5 L39.05,170.46 C20.17,170.46 14.01,144.96 30.77,136.24 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="radial"
+                    android:centerX="128"
+                    android:centerY="108"
+                    android:gradientRadius="60">
+                    <item android:offset="0" android:color="#E0FBBC05" />
+                    <item android:offset="0.38" android:color="#94FBBC05" />
+                    <item android:offset="0.70" android:color="#2EFBBC05" />
+                    <item android:offset="1" android:color="#00FBBC05" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

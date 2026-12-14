@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#131314</color>
+    <color name="aurora_midnight">#0E101B</color>
+    <color name="surface">#1E1F20</color>
+    <color name="surface_high">#2A2B2D</color>
+    <color name="accent">#8AB4F8</color>
+    <color name="on_surface">#E3E3E3</color>
+    <color name="on_surface_muted">#9AA0A6</color>
+    <color name="ic_launcher_background">#141922</color>
+</resources>

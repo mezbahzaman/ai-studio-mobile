@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AI Studio</string>
+    <string name="close">Close</string>
+    <string name="choose_file">Choose a file</string>
+    <string name="popup_title">Sign in</string>
+
+    <string name="offline_title">You\'re offline</string>
+    <string name="offline_message">Check your internet connection and try again.</string>
+    <string name="error_title">Couldn\'t load the page</string>
+    <string name="error_message">Something went wrong. Check your connection and try again.</string>
+    <string name="crash_title">Page crashed</string>
+    <string name="crash_message">Android closed the page to free memory. Reload to continue.</string>
+    <string name="region_title">Not available in this region</string>
+    <string name="region_message">Google blocks AI Studio from your current network location, so the chat cannot load. This is a regional restriction from Google, not an app problem.\n\nIf you use a VPN, switch it to a supported region such as the United States, United Kingdom, Japan or Singapore, and make sure AI Studio is routed through it. Then tap Retry.</string>
+    <string name="webview_start_title">Couldn\'t start WebView</string>
+    <string name="webview_start_message">Try again. If this keeps happening, update Android System WebView and reopen AI Studio.</string>
+    <string name="retry">Retry</string>
+
+    <string name="download_started">Download started</string>
+    <string name="download_saved">Saved to Downloads/AI Studio</string>
+    <string name="download_failed">Download failed</string>
+    <string name="download_too_large">File is too large to export</string>
+
+    <string name="permission_denied">Microphone or camera access was denied</string>
+    <string name="permission_blocked">Android is blocking access. Check the camera/microphone privacy toggle or app permissions.</string>
+    <string name="settings">Settings</string>
+    <string name="press_back_again">Press back again to exit</string>
+    <string name="no_browser">No app available to open this link</string>
+</resources>
