@@ -14,8 +14,8 @@ internal object PageScripts {
      * for that shape and ask native code to reload once. Native code owns the
      * rate limit, so a blocked sessionStorage can never cause a reload loop.
      *
-     * Real account errors (quota, usage limit, permission denied) and region
-     * blocks are NOT hidden or reloaded away: quota/permission errors are left
+     * Real account errors (quota, usage limit) and region
+     * blocks are NOT hidden or reloaded away: quota errors are left
      * for the site to display, region blocks are reported so the app can show
      * its region screen.
      */
@@ -43,7 +43,7 @@ internal object PageScripts {
             text = String(text || '');
             if (text.indexOf('Region not supported') >= 0) { post('regionBlocked'); return; }
             // Genuine account state: let AI Studio show its own message.
-            if (/quota|usage limit|permission denied|check your account permissions|failed to generate content/i.test(text)) return;
+            if (/quota|usage limit/i.test(text)) return;
             post('sessionRecover');
           }
 
@@ -142,23 +142,37 @@ internal object PageScripts {
               el.scrollHeight > el.clientHeight + 4;
           }
 
-          function scrollContainerFor(turn) {
-            var candidates = [];
+          function scrollersFor(turn) {
+            // Lock every plausible scroller, not just the first: the named
+            // container may delegate to an inner element, and guessing the
+            // wrong one leaves the real scroller free to chase the end.
+            var found = [];
+            function add(el) { if (el && found.indexOf(el) < 0) found.push(el); }
             var named = document.querySelector('ms-autoscroll-container');
-            if (named) candidates.push(named);
-            var el = turn;
-            while (el && el !== document.body) { candidates.push(el); el = el.parentElement; }
-            for (var i = 0; i < candidates.length; i++) {
-              if (isScrollable(candidates[i])) return candidates[i];
-              // The named container may delegate scrolling to an inner element.
-              if (candidates[i].querySelectorAll) {
-                var inner = candidates[i].querySelectorAll('div, section, main');
+            if (named) {
+              add(named);
+              if (named.querySelectorAll) {
+                var inner = named.querySelectorAll('div, section, main');
                 for (var j = 0; j < inner.length; j++) {
-                  if (isScrollable(inner[j])) return inner[j];
+                  if (isScrollable(inner[j])) add(inner[j]);
                 }
               }
             }
-            return document.scrollingElement || document.documentElement;
+            var el = turn;
+            while (el && el !== document.body) {
+              if (isScrollable(el)) add(el);
+              el = el.parentElement;
+            }
+            add(document.scrollingElement || document.documentElement);
+            return found;
+          }
+
+          function latestModelTurn() {
+            var list = turns();
+            for (var i = list.length - 1; i >= 0; i--) {
+              if (turnRole(list[i]) === 'model') return list[i];
+            }
+            return null;
           }
 
           function anchorScrollTop(container, turn) {
@@ -182,7 +196,16 @@ internal object PageScripts {
 
           function applyPin() {
             if (!pin) return;
-            if (!pin.turn.isConnected) { pin = null; return; }
+            if (!pin.turn.isConnected) {
+              // The page may swap the thinking turn for a fresh element when
+              // text starts streaming; follow it instead of giving up.
+              var replacement = latestModelTurn();
+              if (!replacement) { pin = null; return; }
+              pin.turn = replacement;
+              pin.scrollers = scrollersFor(replacement);
+              pin.lastHeight = replacement.offsetHeight || 0;
+              pin.lastGrowthAt = now();
+            }
             if (now() - pin.startedAt > MAX_PIN_MS) { pin = null; return; }
             var height = pin.turn.offsetHeight || 0;
             if (height !== pin.lastHeight) {
@@ -192,20 +215,23 @@ internal object PageScripts {
               pin = null; // reply finished; leave the view where it is
               return;
             }
-            var target = anchorScrollTop(pin.container, pin.turn);
-            if (Math.abs(pin.container.scrollTop - target) > 2) {
-              pin.applying = true;
-              pin.container.scrollTop = target;
+            for (var i = 0; i < pin.scrollers.length; i++) {
+              var scroller = pin.scrollers[i];
+              var target = anchorScrollTop(scroller, pin.turn);
+              if (Math.abs(scroller.scrollTop - target) > 2) {
+                pin.applying = true;
+                scroller.scrollTop = target;
+              }
+            }
+            if (pin.applying) {
               requestAnimationFrame(function () { if (pin) pin.applying = false; });
             }
           }
 
           function startPin(turn) {
-            var container = scrollContainerFor(turn);
-            if (!container) return;
             pin = {
               turn: turn,
-              container: container,
+              scrollers: scrollersFor(turn),
               startedAt: now(),
               lastGrowthAt: now(),
               lastHeight: turn.offsetHeight || 0,
@@ -215,14 +241,14 @@ internal object PageScripts {
             // The site auto-scrolls as tokens stream in; counter it on every
             // mutation of the reply and on a light timer as a backstop.
             var observer = new MutationObserver(function () {
-              if (!pin || pin.turn !== turn) { observer.disconnect(); return; }
+              if (!pin) { observer.disconnect(); return; }
               applyPin();
             });
             observer.observe(turn, { childList: true, subtree: true, characterData: true });
             var timer = setInterval(function () {
-              if (!pin || pin.turn !== turn) { clearInterval(timer); observer.disconnect(); return; }
+              if (!pin) { clearInterval(timer); observer.disconnect(); return; }
               applyPin();
-            }, 250);
+            }, 50);
           }
 
           function arm() { armedAt = now(); }
@@ -244,6 +270,14 @@ internal object PageScripts {
             var tag = el && el.tagName ? el.tagName.toLowerCase() : '';
             if (tag === 'textarea' || (el && el.isContentEditable)) {
               if (event.ctrlKey || event.metaKey || !event.shiftKey) arm();
+            }
+          }, true);
+
+          document.addEventListener('scroll', function (event) {
+            if (!pin || pin.applying) return;
+            if (pin.scrollers.indexOf(event.target) >= 0 ||
+                event.target === document) {
+              applyPin();
             }
           }, true);
 
