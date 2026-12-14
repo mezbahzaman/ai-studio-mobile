@@ -2,6 +2,7 @@ package com.aistudiomobile.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import androidx.annotation.RequiresApi
 import android.app.Activity
 import android.app.Dialog
 import android.app.DownloadManager
@@ -1412,6 +1413,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun saveWithMediaStore(download: PendingDownload) {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, download.name)
