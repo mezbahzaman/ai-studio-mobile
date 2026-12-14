@@ -18,6 +18,8 @@ const script = match[1];
 const listeners = {};
 const mutationCallbacks = [];
 let turns = [];
+let generating = true;
+const stopButton = { getAttribute: () => null, textContent: 'Stop' };
 
 const container = {
   scrollTop: 0, scrollHeight: 5000, clientHeight: 800,
@@ -45,7 +47,7 @@ const sandbox = {
   document: {
     readyState: 'complete',
     body: {}, documentElement: {}, scrollingElement: container,
-    querySelectorAll: (sel) => (sel === 'ms-chat-turn' ? turns.slice() : []),
+    querySelectorAll: (sel) => (sel === 'ms-chat-turn' ? turns.slice() : (sel.indexOf('button') === 0 && generating ? [stopButton] : [])),
     querySelector: (sel) => (sel === 'ms-autoscroll-container' ? container : null),
     addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
   },
@@ -66,13 +68,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const model = makeTurn('Model', 1400);
   turns.push(model);
   container.scrollTop = 4200; // site jumps to the end
-  fireMutations(); // model turn appears -> pin to its start (1400 - 72)
-  assert.strictEqual(container.scrollTop, 1328, 'pins to reply start');
+  fireMutations(); // model turn appears -> pin to its start (1400 - 170)
+  assert.strictEqual(container.scrollTop, 1230, 'pins to reply start');
 
   container.scrollTop = 4600; // streaming auto-scroll to end
   model.offsetHeight = 900; // reply grows
   fireMutations();
-  assert.strictEqual(container.scrollTop, 1328, 'holds pin while streaming');
+  assert.strictEqual(container.scrollTop, 1230, 'holds pin while streaming');
+
+  // Thinking phase: no growth for >3s while Stop is present must NOT
+  // release the pin (regression: pin expired before text streamed).
+  await sleep(3400);
+  container.scrollTop = 4600;
+  fireMutations();
+  assert.strictEqual(container.scrollTop, 1230, 'pin holds through thinking phase');
 
   (listeners.touchmove || []).forEach((fn) => fn({})); // reader scrolls
   container.scrollTop = 2000;

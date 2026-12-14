@@ -113,7 +113,7 @@ internal object PageScripts {
           var ARM_WINDOW_MS = 45000;      // send -> reply must appear within this
           var SETTLE_MS = 3000;           // no growth for this long = reply done
           var MAX_PIN_MS = 10 * 60 * 1000;
-          var TOP_OFFSET_PX = 72;         // reply start sits this far below container top
+          var TOP_OFFSET_PX = 170;        // reply start below the sticky prompt bubble
 
           var armedAt = 0;
           var pin = null; // { turn, container, startedAt, lastGrowthAt, lastHeight, applying }
@@ -169,6 +169,17 @@ internal object PageScripts {
             return Math.max(0, Math.min(top, max));
           }
 
+          function isGenerating() {
+            // The Stop button is present from send until the reply finishes,
+            // including the long thinking phase before any text streams.
+            var buttons = document.querySelectorAll('button, [role="button"]');
+            for (var i = 0; i < buttons.length; i++) {
+              var label = (buttons[i].getAttribute('aria-label') || buttons[i].textContent || '').trim().toLowerCase();
+              if (label === 'stop' || label.indexOf('stop generating') === 0) return true;
+            }
+            return !!document.querySelector('[aria-busy="true"]');
+          }
+
           function applyPin() {
             if (!pin) return;
             if (!pin.turn.isConnected) { pin = null; return; }
@@ -177,7 +188,7 @@ internal object PageScripts {
             if (height !== pin.lastHeight) {
               pin.lastHeight = height;
               pin.lastGrowthAt = now();
-            } else if (now() - pin.lastGrowthAt > SETTLE_MS && now() - pin.startedAt > SETTLE_MS) {
+            } else if (!isGenerating() && now() - pin.lastGrowthAt > SETTLE_MS && now() - pin.startedAt > SETTLE_MS) {
               pin = null; // reply finished; leave the view where it is
               return;
             }
