@@ -368,6 +368,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     @OptIn(Profile.ExperimentalPreconnect::class)
+    @SuppressLint("UnsafeOptInUsageError")
     private fun preconnectHome() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.PRECONNECT) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
