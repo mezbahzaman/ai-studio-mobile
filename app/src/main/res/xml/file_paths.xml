@@ -3,7 +3,4 @@
     <cache-path
         name="captures"
         path="uploads/" />
-    <files-path
-        name="files"
-        path="." />
 </paths>

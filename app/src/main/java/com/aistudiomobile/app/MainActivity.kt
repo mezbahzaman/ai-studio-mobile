@@ -8,10 +8,8 @@ import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentValues
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -19,6 +17,7 @@ import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -35,11 +34,11 @@ import android.view.WindowManager
 import android.view.animation.PathInterpolator
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
-import android.webkit.JavascriptInterface
 import android.webkit.JsResult
 import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -47,6 +46,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -81,6 +81,7 @@ import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.snackbar.Snackbar
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -88,256 +89,18 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val TAG = "AIStudioMobile"
         const val HOME_URL = "https://aistudio.google.com/"
+        const val AI_STUDIO_ORIGIN = "https://aistudio.google.com"
         const val SPLASH_TIMEOUT_MS = 1_100L
         const val WEB_STATE = "ai_studio_web_state"
-        // WebView startup and cookie persistence outlive any one Activity. Keep them off the download queue.
+        const val ACTION_CLEAR_SESSION = "com.aistudiomobile.app.CLEAR_SESSION"
+        const val SESSION_RECOVERY_MIN_INTERVAL_MS = 180_000L
+        const val MAX_BLOB_BYTES = 256L * 1024 * 1024
+        const val MAX_DATA_URL_CHARS = 96 * 1024 * 1024
+        const val CAPTURE_MAX_AGE_MS = 24L * 60 * 60 * 1000
+
+        // WebView startup and cookie persistence outlive any one Activity.
+        // Keep them off the download queue.
         val webWorker = Executors.newSingleThreadExecutor()
-        val INTERNAL_HOSTS = setOf(
-            "aistudio.google.com",
-            "accounts.google.com",
-            "accounts.youtube.com",
-            "myaccount.google.com",
-            "drive.google.com",
-            "docs.google.com",
-            "apis.google.com",
-            "support.google.com",
-            "gemini.google.com",
-            "ai.google.dev",
-            "developers.google.com",
-            "notebooklm.google.com"
-        )
-        val INTERNAL_SUFFIXES = listOf(
-            ".google.com",
-            ".googleapis.com",
-            ".gstatic.com",
-            ".googleusercontent.com",
-            ".google.dev"
-        )
-
-        /**
-         * AI Studio can cache a bad per-page access token: GenerateContent then answers
-         * 403 "permission denied" even though the same account and prompt work on a
-         * fresh page. Watch GenerateContent, hide the site's error toast, and reload
-         * once to mint a new token. A three-minute guard prevents a reload loop.
-         */
-        val SESSION_RECOVERY_SCRIPT = """
-            (function () {
-              if (window.top !== window) return;
-              var pageHost = location.hostname || '';
-              if (pageHost !== 'aistudio.google.com' && !/(^|\.)aistudio\.google\.com$/.test(pageHost)) return;
-
-              var bridge = window.AndroidBridge;
-              function log(message) {
-                try {
-                  if (bridge && typeof bridge.scrollDiag === 'function') {
-                    bridge.scrollDiag('[recovery] ' + String(message).slice(0, 400));
-                  }
-                } catch (e) {}
-              }
-
-              var GUARD_KEY = 'aiStudioSessionRecoveryAt';
-              var GUARD_MS = 180000;
-              var recovering = false;
-
-              function isGenerate(url) {
-                url = String(url || '');
-                if (/BidiGenerateContent/i.test(url)) return false;
-                return /GenerateContent\b/i.test(url);
-              }
-              function isRegion(text) {
-                return !!text && text.indexOf('Region not supported') >= 0;
-              }
-              function bodyText(xhr) {
-                try {
-                  if (typeof xhr.responseText === 'string' && xhr.responseText) return xhr.responseText;
-                } catch (e) {}
-                try {
-                  if (xhr.response != null && xhr.responseType === 'json') return JSON.stringify(xhr.response);
-                } catch (e) {}
-                return '';
-              }
-
-              /* ---------------- failure / permission notice ---------------- */
-
-              var DENIED = /check your account permissions|permission denied|failed to generate content|quota|usage limit/i;
-              var TOASTISH = /(permission|toast|snack|banner|alert|nudge|dialog|overlay|gate|upsell|promo)/i;
-              // Keep this narrow: broad class matches can hit large app containers and
-              // blank the whole page. Only hide known AI Studio notice components.
-              var CANDIDATES = 'ms-drive-permission-nudge,ms-payment-gate-view';
-
-              var noticeAllowed = null;
-              var noticeAllowedAt = 0;
-              var noticeLogs = 0;
-              function note(message) {
-                if (noticeLogs >= 8) return;
-                noticeLogs += 1;
-                log(message);
-              }
-
-              function nodeLabel(node) {
-                var name = '';
-                try {
-                  name = String(node.tagName || '').toLowerCase() + '#' + (node.id || '') +
-                    '.' + (typeof node.className === 'string' ? node.className : '');
-                } catch (e) {}
-                return name.slice(0, 120);
-              }
-              function overlayText(node) {
-                var name = '';
-                try {
-                  name = String(node.tagName || '').toLowerCase() + ' ' + (node.id || '') + ' ' +
-                    (typeof node.className === 'string' ? node.className : '');
-                } catch (e) {}
-                if (!TOASTISH.test(name)) return null;
-                var text = '';
-                try { text = node.textContent || ''; } catch (e) { return null; }
-                if (text.length > 700) return null;
-                if (!DENIED.test(text)) return null;
-                return text;
-              }
-              function hasOverlayAncestor(node) {
-                var cur = node.parentElement;
-                var hops = 0;
-                while (cur && cur !== document.body && hops < 20) {
-                  if (overlayText(cur) !== null) return true;
-                  cur = cur.parentElement;
-                  hops++;
-                }
-                return false;
-              }
-              function isSafeToHide(node) {
-                try {
-                  var r = node.getBoundingClientRect();
-                  var vw = window.innerWidth || document.documentElement.clientWidth || 0;
-                  var vh = window.innerHeight || document.documentElement.clientHeight || 0;
-                  if (!r || r.width <= 0 || r.height <= 0) return false;
-                  // Never hide page-sized / large containers; only small overlays/banners.
-                  if (vw > 0 && vh > 0) {
-                    if (r.width > vw * 0.92 && r.height > vh * 0.45) return false;
-                    if (r.width > vw * 0.8 && r.height > vh * 0.6) return false;
-                  }
-                } catch (e) {}
-                return true;
-              }
-              function scanNotice() {
-                if (!document.body) return;
-                var nodes = null;
-                try {
-                  nodes = document.body.querySelectorAll(CANDIDATES);
-                } catch (e) {
-                  return;
-                }
-                for (var i = 0; i < nodes.length && i < 200; i++) {
-                  var node = nodes[i];
-                  if (overlayText(node) === null) continue;
-                  if (hasOverlayAncestor(node)) continue;
-                  if (noticeAllowed === null) {
-                    noticeAllowed = node;
-                    noticeAllowedAt = Date.now();
-                    note('notice shown ' + nodeLabel(node));
-                    continue;
-                  }
-                  if (node === noticeAllowed && Date.now() - noticeAllowedAt < 15000) continue;
-                  if (!isSafeToHide(node)) {
-                    note('notice skip-large ' + nodeLabel(node));
-                    continue;
-                  }
-                  try {
-                    if (node.style.display !== 'none') {
-                      node.style.display = 'none';
-                      note('notice hidden ' + nodeLabel(node));
-                    }
-                  } catch (e) {}
-                }
-              }
-              var scanTimer = 0;
-              function scheduleNoticeScan() {
-                if (scanTimer) return;
-                scanTimer = setTimeout(function () {
-                  scanTimer = 0;
-                  scanNotice();
-                }, 500);
-              }
-              function startNoticeWatch() {
-                try {
-                  if (window.MutationObserver && document.documentElement) {
-                    var observer = new MutationObserver(scheduleNoticeScan);
-                    observer.observe(document.documentElement, { childList: true, subtree: true });
-                  }
-                } catch (e) {}
-                setInterval(scanNotice, 1500);
-                scanNotice();
-                log('notice watch ready');
-              }
-              if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', startNoticeWatch, true);
-              } else {
-                startNoticeWatch();
-              }
-
-              /* ---------------- session recovery ---------------- */
-
-              function recover() {
-                if (recovering) return;
-                var now = Date.now();
-                var last = 0;
-                try { last = parseInt(sessionStorage.getItem(GUARD_KEY) || '0', 10) || 0; } catch (e) {}
-                if (now - last < GUARD_MS) return;
-                recovering = true;
-                try { sessionStorage.setItem(GUARD_KEY, String(now)); } catch (e) {}
-                log('session recover');
-                try { location.reload(); } catch (e) {}
-              }
-              function inspect(xhr) {
-                if (xhr.status !== 403) return;
-                var text = bodyText(xhr);
-                if (isRegion(text)) return;
-                if (/failed to generate content/i.test(text)) return;
-                recover();
-              }
-
-              var originalOpen = XMLHttpRequest.prototype.open;
-              var originalSend = XMLHttpRequest.prototype.send;
-              XMLHttpRequest.prototype.open = function (method, url) {
-                try { this.__aiStudioUrl = String(url || ''); } catch (e) {}
-                return originalOpen.apply(this, arguments);
-              };
-              XMLHttpRequest.prototype.send = function () {
-                try {
-                  var url = '';
-                  try { url = this.__aiStudioUrl || ''; } catch (e) {}
-                  if (isGenerate(url)) {
-                    var xhr = this;
-                    xhr.addEventListener('loadend', function () {
-                      try { inspect(xhr); } catch (e) {}
-                    });
-                  }
-                } catch (e) {}
-                return originalSend.apply(this, arguments);
-              };
-
-              var originalFetch = window.fetch;
-              if (originalFetch) {
-                window.fetch = function (input, init) {
-                  var url = typeof input === 'string' ? input : ((input && input.url) || '');
-                  var promise = originalFetch.apply(this, arguments);
-                  if (isGenerate(url)) {
-                    promise.then(function (response) {
-                      if (response.status !== 403) return;
-                      response.clone().text().then(function (text) {
-                        if (isRegion(text)) return;
-                        if (/failed to generate content/i.test(text)) return;
-                        recover();
-                      }).catch(function () {});
-                    }).catch(function () {});
-                  }
-                  return promise;
-                };
-              }
-            })();
-
-        """.trimIndent()
-
     }
 
     private lateinit var root: View
@@ -346,6 +109,8 @@ class MainActivity : AppCompatActivity() {
     private var offlineView: View? = null
     private lateinit var webView: WebView
     private var pendingWebState: Bundle? = null
+    private var pendingIntentUrl: String? = null
+    private var pendingClearSession = false
 
     private var popupDialog: Dialog? = null
     private var popupWebView: WebView? = null
@@ -353,17 +118,23 @@ class MainActivity : AppCompatActivity() {
     private var isDismissingPopup = false
 
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var fileChooserOwner: WebView? = null
     private val pendingCaptures = mutableListOf<Pair<Uri, File>>()
     private var pendingPermissionRequest: PermissionRequest? = null
+    private var pendingPermissionOwner: WebView? = null
     private var pendingLegacyDownload: PendingDownload? = null
 
     private var sessionKeepAwake = false
     private var currentUrl = HOME_URL
+    private var crashedUrl: String? = null
+    private var lastCrashAt = 0L
     private var lastBackPress = 0L
     private var launchContentReady = false
     private var regionBlocked = false
+    private var lastSessionRecoveryAt = 0L
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val blobExports = mutableMapOf<String, BlobExport>()
 
     private val mobileUserAgent: String by lazy {
         try {
@@ -377,19 +148,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private data class PendingDownload(val name: String, val mime: String, val data: ByteArray)
+    /** A finished download waiting to be written to Downloads/AI Studio. */
+    private data class PendingDownload(val name: String, val mime: String, val file: File)
+
+    /** An in-flight chunked blob export streaming into a cache file. */
+    private class BlobExport(
+        val name: String,
+        val mime: String,
+        val file: File,
+        val stream: FileOutputStream,
+        var bytes: Long = 0
+    )
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             val request = pendingPermissionRequest
             pendingPermissionRequest = null
+            pendingPermissionOwner = null
             if (request == null) return@registerForActivityResult
             val grantedResources = request.resources.filter { resource ->
                 when (resource) {
                     PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
-                        result[Manifest.permission.RECORD_AUDIO] == true || hasPermission(Manifest.permission.RECORD_AUDIO)
+                        result[Manifest.permission.RECORD_AUDIO] == true ||
+                            hasPermission(Manifest.permission.RECORD_AUDIO)
                     PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
-                        result[Manifest.permission.CAMERA] == true || hasPermission(Manifest.permission.CAMERA)
+                        result[Manifest.permission.CAMERA] == true ||
+                            hasPermission(Manifest.permission.CAMERA)
                     else -> false
                 }
             }.toTypedArray()
@@ -411,10 +195,7 @@ class MainActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val callback = fileChooserCallback
             fileChooserCallback = null
-            if (callback == null) {
-                pendingCaptures.clear()
-                return@registerForActivityResult
-            }
+            fileChooserOwner = null
             val uris = mutableListOf<Uri>()
             if (result.resultCode == Activity.RESULT_OK) {
                 val data = result.data
@@ -430,10 +211,17 @@ class MainActivity : AppCompatActivity() {
                     if (!uris.contains(uri)) uris.add(uri)
                 }
                 if (uris.isEmpty()) {
-                    pendingCaptures.firstOrNull { it.second.length() > 0L }?.let { uris.add(it.first) }
+                    pendingCaptures.firstOrNull { it.second.length() > 0L }
+                        ?.let { uris.add(it.first) }
                 }
             }
-            callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+            callback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+            // Delete capture targets the user did not pick; the picked file
+            // must stay until the page has read it (aged out by cleanup).
+            val chosen = uris.toSet()
+            pendingCaptures.forEach { (uri, file) ->
+                if (uri !in chosen) file.delete()
+            }
             pendingCaptures.clear()
         }
 
@@ -445,6 +233,7 @@ class MainActivity : AppCompatActivity() {
                 if (granted) {
                     ioExecutor.execute { performWrite(pending) }
                 } else {
+                    pending.file.delete()
                     toast(R.string.download_failed)
                 }
             }
@@ -456,6 +245,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         // Older builds stored WebView history directly in the Activity bundle.
         pendingWebState = savedInstanceState?.getBundle(WEB_STATE) ?: savedInstanceState
+        handleLaunchIntent(intent, coldStart = true)
         startWebEngine()
         splashScreen.setKeepOnScreenCondition {
             !launchContentReady && SystemClock.uptimeMillis() < splashDeadline
@@ -490,9 +280,45 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(root)
 
         setupBackHandler()
+        cleanupOldCaptures()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent, coldStart = false)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?, coldStart: Boolean) {
+        if (intent == null) return
+        when {
+            intent.action == ACTION_CLEAR_SESSION -> {
+                if (coldStart || !::webView.isInitialized) {
+                    pendingClearSession = true
+                    pendingWebState = null
+                } else {
+                    clearSession()
+                }
+            }
+            intent.action == Intent.ACTION_VIEW -> {
+                val url = intent.data?.toString() ?: return
+                if (AppLogic.isInternalHost(Uri.parse(url).host)) {
+                    if (coldStart || !::webView.isInitialized) {
+                        pendingIntentUrl = url
+                        pendingWebState = null
+                    } else {
+                        hideOffline()
+                        webView.loadUrl(url)
+                    }
+                }
+            }
+        }
     }
 
     private fun startWebEngine() {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.START_SAFE_BROWSING)) {
+            WebViewCompat.startSafeBrowsing(applicationContext) { }
+        }
         WebViewCompat.startUpWebView(
             applicationContext,
             WebViewStartUpConfig.Builder(webWorker).build(),
@@ -500,16 +326,32 @@ class MainActivity : AppCompatActivity() {
                 override fun onResult(result: WebViewStartUpResult) {
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
-                        if (pendingWebState == null) preconnectHome()
+                        if (::webView.isInitialized) return@runOnUiThread
+                        if (pendingWebState == null && pendingIntentUrl == null) preconnectHome()
                         setupWebView()
-                        val restored = pendingWebState?.let(webView::restoreState)
-                        pendingWebState = null
-                        if (restored == null) {
-                            webView.loadUrl(HOME_URL)
-                        } else {
-                            progress.isVisible = false
-                            launchContentReady = true
+                        when {
+                            pendingClearSession -> {
+                                pendingClearSession = false
+                                clearSession()
+                            }
+                            pendingIntentUrl != null -> {
+                                webView.loadUrl(pendingIntentUrl!!)
+                                pendingIntentUrl = null
+                            }
+                            else -> {
+                                val restored = pendingWebState?.let(webView::restoreState)
+                                val hasHistory = restored != null &&
+                                    webView.copyBackForwardList().size > 0 &&
+                                    !webView.url.isNullOrBlank()
+                                if (hasHistory) {
+                                    progress.isVisible = false
+                                    launchContentReady = true
+                                } else {
+                                    webView.loadUrl(HOME_URL)
+                                }
+                            }
                         }
+                        pendingWebState = null
                     }
                 }
 
@@ -524,21 +366,21 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    @androidx.annotation.OptIn(Profile.ExperimentalPreconnect::class)
+    @OptIn(Profile.ExperimentalPreconnect::class)
     private fun preconnectHome() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.PRECONNECT) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
         ) {
             // Use Chromium's own connection pool and the existing signed-in profile.
             try {
-                ProfileStore.getInstance().getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME).preconnect(HOME_URL)
+                ProfileStore.getInstance().getOrCreateProfile(Profile.DEFAULT_PROFILE_NAME)
+                    .preconnect(HOME_URL)
             } catch (e: RuntimeException) {
                 Log.w(TAG, "Preconnect unavailable; continuing with normal navigation", e)
             }
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView() {
         webView = buildMainWebView()
         webContainer.addView(
@@ -553,7 +395,8 @@ class MainActivity : AppCompatActivity() {
     private fun buildMainWebView(): WebView {
         val view = WebView(this)
         applyCommonSettings(view)
-        installSessionRecovery(view)
+        installDocumentScripts(view)
+        installBridge(view)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
             WebSettingsCompat.setBackForwardCacheEnabled(view.settings, true)
         }
@@ -562,24 +405,28 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(
                 webView: WebView,
                 request: WebResourceRequest
-            ): Boolean = handleUrl(request.url)
+            ): Boolean = handleUrl(webView, request.url)
 
             override fun onReceivedHttpError(
                 webView: WebView,
                 request: WebResourceRequest,
                 errorResponse: WebResourceResponse
             ) {
-                val url = request.url?.toString() ?: return
-                if (!url.contains(".clients6.google.com")) return
-                if (errorResponse.statusCode != 403) return
-                val body = readSmallBody(errorResponse)
-                ScrollDiag.log(this@MainActivity, "[web] http403 $url body=${body?.take(180)}")
-                if (body != null && body.contains("Region not supported")) onRegionBlocked()
+                // Region blocks are reported by the page script, which can
+                // read the response body; here we only log status and host
+                // (never the full URL, which can carry tokens).
+                if (errorResponse.statusCode == 403) {
+                    Log.w(TAG, "HTTP 403 from ${request.url?.host}")
+                }
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (!progress.isIndeterminate) progress.progress = 0
                 progress.isVisible = true
+                if (!AppLogic.isMediaPermissionHost(url?.let { Uri.parse(it).host })) {
+                    sessionKeepAwake = false
+                    applyKeepAwake()
+                }
                 if (isRegionPage(url)) {
                     onRegionBlocked()
                 } else {
@@ -610,6 +457,9 @@ class MainActivity : AppCompatActivity() {
                 error: WebResourceError
             ) {
                 if (!request.isForMainFrame) return
+                // ERR_ABORTED (-3) fires on interrupted/redirected
+                // navigations and stopLoading(); it is not a page failure.
+                if (error.errorCode == -3) return
                 progress.isVisible = false
                 if (!isOnline()) {
                     showOffline(R.string.offline_title, R.string.offline_message)
@@ -617,6 +467,18 @@ class MainActivity : AppCompatActivity() {
                     showOffline(R.string.error_title, R.string.error_message)
                 }
                 Log.w(TAG, "Main frame error: ${error.errorCode} ${error.description}")
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler?,
+                error: SslError?
+            ) {
+                // Never proceed past a certificate error in a signed-in shell.
+                handler?.cancel()
+                progress.isVisible = false
+                showOffline(R.string.error_title, R.string.error_message)
+                Log.w(TAG, "SSL error: ${error?.primaryError}")
             }
 
             override fun onRenderProcessGone(
@@ -637,15 +499,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        view.webChromeClient = buildChromeClient(
-            popup = false,
-            popupBar = null,
-            popupTitle = null
-        )
+        view.webChromeClient = buildChromeClient(owner = view, popup = false)
         view.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            handleDownload(url, userAgent, contentDisposition, mimeType)
+            handleDownload(view, url, userAgent, contentDisposition, mimeType)
         }
-        view.addJavascriptInterface(WebBridge(), "AndroidBridge")
         return view
     }
 
@@ -655,22 +512,25 @@ class MainActivity : AppCompatActivity() {
         val settings = view.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.databaseEnabled = true
         settings.setSupportMultipleWindows(true)
-        settings.javaScriptCanOpenWindowsAutomatically = true
+        // window.open only from a user gesture (OAuth clicks still work);
+        // pages cannot spawn popups on their own.
+        settings.javaScriptCanOpenWindowsAutomatically = false
         settings.mediaPlaybackRequiresUserGesture = false
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.loadsImagesAutomatically = true
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.allowFileAccess = false
-        settings.allowContentAccess = true
-        settings.setGeolocationEnabled(true)
+        settings.allowContentAccess = false
+        // AI Studio does not need location; deny it outright.
+        settings.setGeolocationEnabled(false)
         settings.setSupportZoom(true)
-        settings.builtInZoomControls = false
+        settings.builtInZoomControls = true
         settings.displayZoomControls = false
-        settings.setSaveFormData(false)
         settings.defaultTextEncodingName = "UTF-8"
-        settings.textZoom = 100
+        // Respect the system font-size setting instead of pinning 100%.
+        val fontScale = resources.configuration.fontScale
+        settings.textZoom = (fontScale * 100).toInt().coerceIn(85, 130)
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = false
         settings.userAgentString = mobileUserAgent
@@ -679,6 +539,7 @@ class MainActivity : AppCompatActivity() {
         }
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
+            // Google sign-in flows need third-party cookies inside the shell.
             setAcceptThirdPartyCookies(view, true)
         }
     }
@@ -687,40 +548,78 @@ class MainActivity : AppCompatActivity() {
     private fun isRegionPage(url: String?): Boolean =
         url != null && url.startsWith("https://aistudio.google.com/docs/available-regions")
 
-    /**
-     * Google answers AI Studio calls from an unsupported country with gRPC status 7
-     * and the body "[7,\"Region not supported.\"]". That is a geo restriction on the
-     * network, not an account or app problem, and no client-side change can bypass it.
-     */
-    private fun readSmallBody(response: WebResourceResponse): String? {
-        if (response.statusCode != 403) return null
-        return try {
-            response.data?.let { stream ->
-                val buffer = ByteArray(2048)
-                var total = 0
-                while (total < buffer.size) {
-                    val read = stream.read(buffer, total, buffer.size - total)
-                    if (read <= 0) break
-                    total += read
-                }
-                String(buffer, 0, total, Charsets.UTF_8)
-            }
-        } catch (t: Throwable) {
-            null
-        }
-    }
-
-    private fun installSessionRecovery(view: WebView) {
-        installDocumentScript(view, SESSION_RECOVERY_SCRIPT, "Session recovery")
+    private fun installDocumentScripts(view: WebView) {
+        installDocumentScript(view, PageScripts.SESSION_RECOVERY, "Session recovery")
+        installDocumentScript(view, PageScripts.SCROLL_ANCHOR, "Scroll anchor")
     }
 
     private fun installDocumentScript(view: WebView, script: String, label: String) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         try {
-            WebViewCompat.addDocumentStartJavaScript(view, script, setOf("https://aistudio.google.com"))
+            WebViewCompat.addDocumentStartJavaScript(view, script, setOf(AI_STUDIO_ORIGIN))
         } catch (t: Throwable) {
             Log.w(TAG, "$label script unavailable", t)
         }
+    }
+
+    /**
+     * Origin-locked native bridge. Unlike addJavascriptInterface, which is
+     * exposed to every frame of every origin with no way to verify the
+     * caller, addWebMessageListener only exposes AndroidBridge to pages on
+     * https://aistudio.google.com and reports the verified source origin.
+     */
+    private fun installBridge(view: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            Log.w(TAG, "Web message listener unsupported; blob downloads unavailable")
+            return
+        }
+        try {
+            WebViewCompat.addWebMessageListener(
+                view,
+                "AndroidBridge",
+                setOf(AI_STUDIO_ORIGIN)
+            ) { _, message, sourceOrigin, isMainFrame, _ ->
+                if (!isMainFrame) return@addWebMessageListener
+                if (sourceOrigin.host != "aistudio.google.com") return@addWebMessageListener
+                val data = message.data ?: return@addWebMessageListener
+                handleBridgeMessage(data)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Bridge unavailable", t)
+        }
+    }
+
+    private fun handleBridgeMessage(data: String) {
+        val json = try {
+            JSONObject(data)
+        } catch (t: Throwable) {
+            return
+        }
+        when (json.optString("type")) {
+            "regionBlocked" -> runOnUiThread { onRegionBlocked() }
+            "sessionRecover" -> runOnUiThread { recoverSession() }
+            "blobStart" -> startBlobExport(json)
+            "blobChunk" -> appendBlobChunk(json)
+            "blobEnd" -> finishBlobExport(json.optString("id"))
+            "blobError" -> {
+                cancelBlobExport(json.optString("id"))
+                Log.w(TAG, "Blob export error: ${json.optString("message").take(200)}")
+                toastOnUi(R.string.download_failed)
+            }
+        }
+    }
+
+    /**
+     * Reload once to mint a fresh AI Studio session token. The rate limit
+     * lives here, not in page storage, so it cannot be bypassed or lost.
+     */
+    private fun recoverSession() {
+        if (!::webView.isInitialized || regionBlocked) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSessionRecoveryAt < SESSION_RECOVERY_MIN_INTERVAL_MS) return
+        lastSessionRecoveryAt = now
+        Log.w(TAG, "Recovering stale AI Studio session; reloading")
+        webView.reload()
     }
 
     private fun onRegionBlocked() {
@@ -728,7 +627,6 @@ class MainActivity : AppCompatActivity() {
         if (!regionBlocked) {
             regionBlocked = true
             currentUrl = HOME_URL
-            ScrollDiag.log(this, "[web] region-blocked -> show offline")
             try {
                 webView.stopLoading()
             } catch (t: Throwable) {
@@ -739,9 +637,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildChromeClient(
+        owner: WebView,
         popup: Boolean,
-        popupBar: LinearProgressIndicator?,
-        popupTitle: TextView?
+        popupBar: LinearProgressIndicator? = null,
+        popupTitle: TextView? = null
     ): WebChromeClient = object : WebChromeClient() {
 
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -752,7 +651,8 @@ class MainActivity : AppCompatActivity() {
 
         override fun onReceivedTitle(view: WebView?, title: String?) {
             if (popup && popupTitle != null) {
-                popupTitle.text = title?.takeIf { it.isNotBlank() } ?: getString(R.string.popup_title)
+                popupTitle.text = title?.takeIf { it.isNotBlank() }
+                    ?: getString(R.string.popup_title)
             }
         }
 
@@ -764,25 +664,24 @@ class MainActivity : AppCompatActivity() {
         ): Boolean = openPopup(resultMsg)
 
         override fun onCloseWindow(window: WebView) {
-            dismissPopup()
+            if (window === popupWebView) dismissPopup()
         }
 
         override fun onPermissionRequest(request: PermissionRequest) {
-            handleWebPermissionRequest(request)
+            handleWebPermissionRequest(owner, request)
         }
 
         override fun onShowFileChooser(
             webView: WebView?,
             filePathCallback: ValueCallback<Array<Uri>>?,
             fileChooserParams: FileChooserParams?
-        ): Boolean = launchFileChooser(filePathCallback, fileChooserParams)
+        ): Boolean = launchFileChooser(owner, filePathCallback, fileChooserParams)
 
         override fun onGeolocationPermissionsShowPrompt(
             origin: String?,
             callback: GeolocationPermissions.Callback?
         ) {
-            val granted = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-            callback?.invoke(origin, granted, false)
+            callback?.invoke(origin, false, false)
         }
 
         override fun onJsAlert(
@@ -791,13 +690,6 @@ class MainActivity : AppCompatActivity() {
             message: String?,
             result: JsResult?
         ): Boolean {
-            val text = message ?: ""
-            if (Regex("(?i)permission denied|check your account permissions|" +
-                    "failed to generate content|quota|usage limit").containsMatchIn(text)) {
-                Log.w(TAG, "Suppressed account notice: $text")
-                result?.confirm()
-                return true
-            }
             AlertDialog.Builder(this@MainActivity)
                 .setMessage(message)
                 .setCancelable(false)
@@ -825,28 +717,35 @@ class MainActivity : AppCompatActivity() {
 
         override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
             if (consoleMessage != null && Log.isLoggable(TAG, Log.DEBUG)) {
-                Log.d(TAG, "[web] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
+                Log.d(
+                    TAG,
+                    "[web] ${consoleMessage.message()} " +
+                        "(${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"
+                )
             }
             return true
         }
     }
 
-    private fun isInternalHost(host: String?): Boolean {
-        if (host.isNullOrBlank()) return false
-        val normalized = host.lowercase()
-        if (INTERNAL_HOSTS.contains(normalized)) return true
-        return INTERNAL_SUFFIXES.any { normalized.endsWith(it) }
-    }
-
-    private fun handleUrl(uri: Uri): Boolean {
-        val scheme = uri.scheme?.lowercase()
-        if (scheme == null || scheme == "http" || scheme == "https") {
-            if (scheme == "https" && isInternalHost(uri.host)) return false
-            if (scheme == "http" && isInternalHost(uri.host)) return false
-            openExternal(uri)
-            return true
-        }
-        return when (scheme) {
+    private fun handleUrl(owner: WebView, uri: Uri): Boolean {
+        return when (uri.scheme?.lowercase()) {
+            "https" -> {
+                if (AppLogic.isInternalHost(uri.host)) {
+                    false
+                } else {
+                    openExternal(uri)
+                    true
+                }
+            }
+            "http" -> {
+                if (AppLogic.isInternalHost(uri.host)) {
+                    // Never load a signed-in host over cleartext; upgrade it.
+                    owner.loadUrl(uri.buildUpon().scheme("https").build().toString())
+                } else {
+                    openExternal(uri)
+                }
+                true
+            }
             "intent" -> {
                 try {
                     val intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
@@ -854,12 +753,20 @@ class MainActivity : AppCompatActivity() {
                     intent.selector = null
                     intent.addCategory(Intent.CATEGORY_BROWSABLE)
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    val resolved = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                    val resolved = packageManager.resolveActivity(
+                        intent,
+                        PackageManager.MATCH_DEFAULT_ONLY
+                    )
                     if (resolved != null) {
                         startActivity(intent)
                     } else {
                         val fallback = intent.getStringExtra("browser_fallback_url")
-                        if (!fallback.isNullOrBlank()) openExternal(Uri.parse(fallback))
+                            ?.let { Uri.parse(it) }
+                        if (fallback != null &&
+                            (fallback.scheme == "https" || fallback.scheme == "http")
+                        ) {
+                            openExternal(fallback)
+                        }
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "Blocked intent URL", t)
@@ -870,32 +777,33 @@ class MainActivity : AppCompatActivity() {
                 openExternal(uri)
                 true
             }
-            "about", "javascript", "blob", "data", "file", "content" -> false
-            else -> {
-                openExternal(uri)
-                true
-            }
+            // Generated previews and in-page anchors stay in the WebView.
+            "about", "blob" -> false
+            // file:, content:, data:, javascript: and every unknown scheme
+            // are blocked rather than handed to another app.
+            else -> true
         }
     }
 
     private fun openExternal(uri: Uri) {
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "http" || scheme == "https") {
+            try {
+                CustomTabsIntent.Builder()
+                    .setShowTitle(true)
+                    .build()
+                    .launchUrl(this, uri)
+                return
+            } catch (t: Throwable) {
+                Log.w(TAG, "Custom Tab failed; falling back to browser", t)
+            }
+        }
         try {
-            CustomTabsIntent.Builder()
-                .setShowTitle(true)
-                .build()
-                .launchUrl(this, uri)
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
         } catch (t: ActivityNotFoundException) {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, uri))
-            } catch (t2: Throwable) {
-                toast(R.string.no_browser)
-            }
+            toast(R.string.no_browser)
         } catch (t: Throwable) {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, uri))
-            } catch (t2: Throwable) {
-                toast(R.string.no_browser)
-            }
+            toast(R.string.no_browser)
         }
     }
 
@@ -936,15 +844,16 @@ class MainActivity : AppCompatActivity() {
 
         val popup = WebView(this)
         applyCommonSettings(popup)
+        installDocumentScripts(popup)
+        installBridge(popup)
         popup.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 webView: WebView,
                 request: WebResourceRequest
-            ): Boolean = handleUrl(request.url)
+            ): Boolean = handleUrl(webView, request.url)
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 bar.isVisible = false
-                if (url != null) currentUrl = url
             }
 
             override fun onReceivedError(
@@ -953,6 +862,15 @@ class MainActivity : AppCompatActivity() {
                 error: WebResourceError
             ) {
                 if (request.isForMainFrame) bar.isVisible = false
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler?,
+                error: SslError?
+            ) {
+                handler?.cancel()
+                bar.isVisible = false
             }
 
             override fun onRenderProcessGone(
@@ -964,14 +882,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         popup.webChromeClient = buildChromeClient(
+            owner = popup,
             popup = true,
             popupBar = bar,
             popupTitle = titleView
         )
         popup.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            handleDownload(url, userAgent, contentDisposition, mimeType)
+            handleDownload(popup, url, userAgent, contentDisposition, mimeType)
         }
-        popup.addJavascriptInterface(WebBridge(), "AndroidBridge")
 
         container.addView(
             popup,
@@ -1001,7 +919,6 @@ class MainActivity : AppCompatActivity() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT
         )
-        dialog.window?.applyRefreshPreference()
 
         transport.webView = popup
         resultMsg.sendToTarget()
@@ -1010,21 +927,29 @@ class MainActivity : AppCompatActivity() {
 
     private fun dismissPopup() {
         if (isDismissingPopup) return
+        val dialog = popupDialog ?: return
         isDismissingPopup = true
-        val dialog = popupDialog
         val popup = popupWebView
         popupDialog = null
         popupWebView = null
         popupProgress = null
-        dialog?.setOnDismissListener(null)
-        // Drop stale callbacks tied to the popup's WebView/context.
-        fileChooserCallback?.onReceiveValue(null)
-        fileChooserCallback = null
-        pendingCaptures.clear()
-        pendingPermissionRequest?.deny()
-        pendingPermissionRequest = null
+        dialog.setOnDismissListener(null)
+        // Only cancel callbacks the popup itself owns; a main-page file
+        // chooser or permission request must survive the popup closing.
+        if (fileChooserOwner === popup) {
+            fileChooserCallback?.onReceiveValue(null)
+            fileChooserCallback = null
+            fileChooserOwner = null
+            pendingCaptures.forEach { it.second.delete() }
+            pendingCaptures.clear()
+        }
+        if (pendingPermissionOwner === popup) {
+            pendingPermissionRequest?.deny()
+            pendingPermissionRequest = null
+            pendingPermissionOwner = null
+        }
         try {
-            dialog?.dismiss()
+            dialog.dismiss()
         } catch (t: Throwable) {
             Log.w(TAG, "Popup dismiss failed", t)
         }
@@ -1040,7 +965,14 @@ class MainActivity : AppCompatActivity() {
         isDismissingPopup = false
     }
 
-    private fun handleWebPermissionRequest(request: PermissionRequest) {
+    private fun handleWebPermissionRequest(owner: WebView, request: PermissionRequest) {
+        // Mic/camera are only ever granted to AI Studio itself, never to
+        // whatever origin happens to ask inside the shell.
+        if (!AppLogic.isMediaPermissionHost(request.origin?.host)) {
+            Log.w(TAG, "Denied media permission for origin ${request.origin?.host}")
+            request.deny()
+            return
+        }
         val wanted = mutableListOf<String>()
         val grantable = mutableListOf<String>()
         for (resource in request.resources) {
@@ -1074,11 +1006,13 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             pendingPermissionRequest = request
+            pendingPermissionOwner = owner
             permissionLauncher.launch(wanted.toTypedArray())
         }
     }
 
     private fun launchFileChooser(
+        owner: WebView,
         callback: ValueCallback<Array<Uri>>?,
         params: WebChromeClient.FileChooserParams?
     ): Boolean {
@@ -1089,31 +1023,35 @@ class MainActivity : AppCompatActivity() {
             return true
         }
         fileChooserCallback = callback
+        fileChooserOwner = owner
         pendingCaptures.clear()
+        cleanupOldCaptures()
 
-        val accepts = params?.acceptTypes
+        val rawAccepts = params?.acceptTypes
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
             ?: emptyList()
+        val mimeMap = MimeTypeMap.getSingleton()
+        val accepts = AppLogic.mimeTypesForAccept(rawAccepts) { extension ->
+            mimeMap.getMimeTypeFromExtension(extension)
+        }
         val multiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
 
         val content = Intent(Intent.ACTION_GET_CONTENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = if (accepts.size == 1 && !accepts[0].contains(',')) accepts[0] else "*/*"
+            type = if (accepts.size == 1) accepts[0] else "*/*"
             if (accepts.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, accepts.toTypedArray())
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
         }
         val chooser = Intent.createChooser(content, getString(R.string.choose_file))
 
         val cameraIntents = mutableListOf<Intent>()
-        val wantsImage = accepts.isEmpty() || accepts.any { it.startsWith("image/") || it == "image/*" || it == "*/*" }
-        val wantsVideo = accepts.isEmpty() || accepts.any { it.startsWith("video/") || it == "video/*" || it == "*/*" }
-        if (wantsImage) {
+        if (AppLogic.acceptWants(accepts, "image")) {
             newCaptureTarget("jpg")?.let { (uri, _) ->
                 cameraIntents.add(captureIntent(MediaStore.ACTION_IMAGE_CAPTURE, uri))
             }
         }
-        if (wantsVideo) {
+        if (AppLogic.acceptWants(accepts, "video")) {
             newCaptureTarget("mp4")?.let { (uri, _) ->
                 cameraIntents.add(captureIntent(MediaStore.ACTION_VIDEO_CAPTURE, uri))
             }
@@ -1128,6 +1066,8 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             Log.e(TAG, "File chooser failed", t)
             fileChooserCallback = null
+            fileChooserOwner = null
+            pendingCaptures.forEach { it.second.delete() }
             pendingCaptures.clear()
             callback.onReceiveValue(null)
             true
@@ -1158,86 +1098,250 @@ class MainActivity : AppCompatActivity() {
             if (action == MediaStore.ACTION_VIDEO_CAPTURE) {
                 putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1)
             }
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
             clipData = ClipData.newRawUri("output", output)
         }
     }
 
+    private fun cleanupOldCaptures() {
+        ioExecutor.execute {
+            try {
+                val directory = File(cacheDir, "uploads")
+                val cutoff = System.currentTimeMillis() - CAPTURE_MAX_AGE_MS
+                directory.listFiles()?.forEach { file ->
+                    if (file.lastModified() < cutoff) file.delete()
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Capture cleanup failed", t)
+            }
+        }
+    }
+
     private fun handleDownload(
+        owner: WebView,
         url: String,
         userAgent: String?,
         contentDisposition: String?,
         mimeType: String?
     ) {
         when {
-            url.startsWith("blob:", ignoreCase = true) -> requestBlobExport(url)
+            url.startsWith("blob:", ignoreCase = true) -> requestBlobExport(owner, url)
             url.startsWith("data:", ignoreCase = true) ->
                 saveDataUrl(url, mimeType, contentDisposition)
-            url.startsWith("http", ignoreCase = true) ->
+            url.startsWith("https://", ignoreCase = true) ||
+                url.startsWith("http://", ignoreCase = true) ->
                 enqueueDownloadManager(url, userAgent, contentDisposition, mimeType)
-            else -> openExternal(Uri.parse(url))
+            else -> toast(R.string.download_failed)
         }
     }
 
-    private fun requestBlobExport(blobUrl: String) {
-        val target = popupWebView ?: webView
+    /**
+     * Streams a blob: download to native code in chunks. The old approach
+     * read the whole file as one base64 string, which OOMs on large audio /
+     * video exports; this keeps only one chunk in memory at a time and
+     * enforces a hard size cap on the native side.
+     */
+    private fun requestBlobExport(owner: WebView, blobUrl: String) {
         val script = """
             (function () {
               var url = ${JSONObject.quote(blobUrl)};
-              try {
-                fetch(url).then(function (response) { return response.blob(); }).then(function (blob) {
-                  var reader = new FileReader();
-                  reader.onloadend = function () {
-                    try {
-                      var raw = String(reader.result || '');
-                      var index = raw.indexOf(',');
-                      if (index < 0) { AndroidBridge.receiveBlobError('empty'); return; }
-                      var payload = raw.substring(index + 1);
-                      var mime = blob.type || 'application/octet-stream';
-                      AndroidBridge.receiveBlob(document.title || 'download', mime, payload);
-                    } catch (error) {
-                      AndroidBridge.receiveBlobError(String(error));
+              var id = 'blob-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+              function post(message) {
+                window.AndroidBridge.postMessage(JSON.stringify(message));
+              }
+              function fail(error) {
+                try { post({ type: 'blobError', id: id, message: String(error) }); } catch (e) {}
+              }
+              if (!window.AndroidBridge || typeof window.AndroidBridge.postMessage !== 'function') {
+                return;
+              }
+              fetch(url).then(function (response) {
+                var mime = (response.headers && response.headers.get('content-type')) ||
+                  'application/octet-stream';
+                post({
+                  type: 'blobStart', id: id,
+                  title: document.title || 'download', mime: mime
+                });
+                if (!response.body || !response.body.getReader) {
+                  return response.arrayBuffer().then(function (buffer) {
+                    sendBytes(new Uint8Array(buffer));
+                    post({ type: 'blobEnd', id: id });
+                  });
+                }
+                var reader = response.body.getReader();
+                var pending = new Uint8Array(0);
+                function pump() {
+                  return reader.read().then(function (result) {
+                    if (result.done) {
+                      if (pending.length) sendBytes(pending);
+                      post({ type: 'blobEnd', id: id });
+                      return;
                     }
-                  };
-                  reader.onerror = function () { AndroidBridge.receiveBlobError('read'); };
-                  reader.readAsDataURL(blob);
-                }).catch(function (error) { AndroidBridge.receiveBlobError(String(error)); });
-              } catch (error) { AndroidBridge.receiveBlobError(String(error)); }
+                    var merged = new Uint8Array(pending.length + result.value.length);
+                    merged.set(pending, 0);
+                    merged.set(result.value, pending.length);
+                    // Base64-encode only whole 3-byte groups; keep the rest.
+                    var whole = merged.length - (merged.length % 3);
+                    if (whole > 0) sendBytes(merged.subarray(0, whole));
+                    pending = merged.slice(whole);
+                    return pump();
+                  });
+                }
+                return pump();
+              }).catch(fail);
+
+              function sendBytes(bytes) {
+                var CHUNK = 3 * 16384;
+                for (var offset = 0; offset < bytes.length; offset += CHUNK) {
+                  var slice = bytes.subarray(offset, Math.min(offset + CHUNK, bytes.length));
+                  var binary = '';
+                  for (var i = 0; i < slice.length; i += 8192) {
+                    binary += String.fromCharCode.apply(
+                      null, slice.subarray(i, Math.min(i + 8192, slice.length)));
+                  }
+                  post({ type: 'blobChunk', id: id, data: btoa(binary) });
+                }
+              }
             })();
         """.trimIndent()
-        target.evaluateJavascript(script, null)
+        owner.evaluateJavascript(script, null)
+    }
+
+    private fun startBlobExport(json: JSONObject) {
+        val id = json.optString("id")
+        if (id.isBlank()) return
+        val mime = json.optString("mime").substringBefore(';').trim()
+            .ifBlank { "application/octet-stream" }
+        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+        val name = AppLogic.fileNameFromTitle(json.optString("title"), extension)
+        ioExecutor.execute {
+            try {
+                val directory = File(cacheDir, "downloads")
+                if (!directory.exists()) directory.mkdirs()
+                val file = File.createTempFile("blob_", ".part", directory)
+                synchronized(blobExports) {
+                    blobExports.remove(id)?.let { stale ->
+                        stale.stream.close()
+                        stale.file.delete()
+                    }
+                    blobExports[id] = BlobExport(name, mime, file, FileOutputStream(file))
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Blob export start failed", t)
+                toastOnUi(R.string.download_failed)
+            }
+        }
+    }
+
+    private fun appendBlobChunk(json: JSONObject) {
+        val id = json.optString("id")
+        val data = json.optString("data")
+        if (id.isBlank() || data.isEmpty()) return
+        ioExecutor.execute {
+            val export = synchronized(blobExports) { blobExports[id] } ?: return@execute
+            try {
+                val bytes = Base64.decode(data, Base64.DEFAULT)
+                export.bytes += bytes.size
+                if (export.bytes > MAX_BLOB_BYTES) {
+                    cancelBlobExport(id)
+                    toastOnUi(R.string.download_too_large)
+                    return@execute
+                }
+                export.stream.write(bytes)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Blob chunk failed", t)
+                cancelBlobExport(id)
+                toastOnUi(R.string.download_failed)
+            }
+        }
+    }
+
+    private fun finishBlobExport(id: String) {
+        if (id.isBlank()) return
+        ioExecutor.execute {
+            val export = synchronized(blobExports) { blobExports.remove(id) } ?: return@execute
+            try {
+                export.stream.flush()
+                export.stream.close()
+                if (export.bytes == 0L) {
+                    export.file.delete()
+                    toastOnUi(R.string.download_failed)
+                } else {
+                    queueDownload(PendingDownload(export.name, export.mime, export.file))
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Blob export finish failed", t)
+                export.file.delete()
+                toastOnUi(R.string.download_failed)
+            }
+        }
+    }
+
+    private fun cancelBlobExport(id: String) {
+        if (id.isBlank()) return
+        ioExecutor.execute {
+            val export = synchronized(blobExports) { blobExports.remove(id) } ?: return@execute
+            try {
+                export.stream.close()
+            } catch (t: Throwable) {
+                // Already closed.
+            }
+            export.file.delete()
+        }
     }
 
     private fun saveDataUrl(url: String, mimeHint: String?, contentDisposition: String?) {
-        try {
-            ioExecutor.execute {
-                try {
-                    val commaIndex = url.indexOf(',')
-                    if (commaIndex < 0) return@execute
-                    val meta = url.substring(5, commaIndex)
-                    val isBase64 = meta.contains("base64", ignoreCase = true)
-                    val mime = meta.substringBefore(';').ifBlank {
-                        mimeHint?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
-                    }
-                    val payload = url.substring(commaIndex + 1)
-                    val bytes = if (isBase64) {
-                        Base64.decode(Uri.decode(payload), Base64.DEFAULT)
-                    } else {
-                        Uri.decode(payload).toByteArray(Charsets.UTF_8)
-                    }
-                    val name = if (contentDisposition != null) {
-                        URLUtil.guessFileName(url, contentDisposition, mime)
-                    } else {
-                        fileNameFromTitle(null, mime)
-                    }
-                    writeDownload(name, mime, bytes)
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Data URL save failed", t)
-                    toastOnUi(R.string.download_failed)
+        if (url.length > MAX_DATA_URL_CHARS) {
+            toast(R.string.download_too_large)
+            return
+        }
+        ioExecutor.execute {
+            var temp: File? = null
+            try {
+                val commaIndex = url.indexOf(',')
+                if (commaIndex < 0) throw IllegalArgumentException("Malformed data URL")
+                val meta = url.substring(5, commaIndex)
+                val isBase64 = meta.contains("base64", ignoreCase = true)
+                val mime = meta.substringBefore(';').ifBlank {
+                    mimeHint?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
                 }
+                val payload = url.substring(commaIndex + 1)
+                val directory = File(cacheDir, "downloads")
+                if (!directory.exists()) directory.mkdirs()
+                temp = File.createTempFile("data_", ".part", directory)
+                FileOutputStream(temp).use { stream ->
+                    if (isBase64) {
+                        // Decode in 4-char aligned slices instead of one
+                        // whole-file byte array.
+                        val clean = Uri.decode(payload).replace("\\s".toRegex(), "")
+                        var offset = 0
+                        while (offset < clean.length) {
+                            val end = minOf(offset + 4 * 16384, clean.length)
+                            stream.write(Base64.decode(clean.substring(offset, end), Base64.DEFAULT))
+                            offset = end
+                        }
+                    } else {
+                        stream.write(Uri.decode(payload).toByteArray(Charsets.UTF_8))
+                    }
+                }
+                val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                val name = if (contentDisposition != null) {
+                    AppLogic.sanitizeDownloadName(
+                        URLUtil.guessFileName(url, contentDisposition, mime)
+                    )
+                } else {
+                    AppLogic.fileNameFromTitle(null, extension)
+                }
+                queueDownload(PendingDownload(name, mime, temp))
+                temp = null
+            } catch (t: Throwable) {
+                Log.e(TAG, "Data URL save failed", t)
+                temp?.delete()
+                toastOnUi(R.string.download_failed)
             }
-        } catch (e: java.util.concurrent.RejectedExecutionException) {
-            Log.w(TAG, "Data URL save arrived after teardown", e)
         }
     }
 
@@ -1248,9 +1352,9 @@ class MainActivity : AppCompatActivity() {
         mimeType: String?
     ) {
         try {
-            val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                .replace(Regex("[^A-Za-z0-9._ -]"), "_")
-                .ifBlank { "download" }
+            val name = AppLogic.sanitizeDownloadName(
+                URLUtil.guessFileName(url, contentDisposition, mimeType)
+            )
             val request = DownloadManager.Request(Uri.parse(url)).apply {
                 setTitle(name)
                 mimeType?.takeIf { it.isNotBlank() }?.let { setMimeType(it) }
@@ -1263,8 +1367,9 @@ class MainActivity : AppCompatActivity() {
                 )
                 setAllowedOverMetered(true)
                 setAllowedOverRoaming(true)
+                // Session cookies only ever go to an internal host.
                 val cookie = CookieManager.getInstance().getCookie(url)
-                if (!cookie.isNullOrBlank() && isInternalHost(Uri.parse(url).host)) {
+                if (!cookie.isNullOrBlank() && AppLogic.isInternalHost(Uri.parse(url).host)) {
                     addRequestHeader("Cookie", cookie)
                 }
                 addRequestHeader("User-Agent", userAgent ?: mobileUserAgent)
@@ -1273,40 +1378,15 @@ class MainActivity : AppCompatActivity() {
             toast(R.string.download_started)
         } catch (t: Throwable) {
             Log.e(TAG, "DownloadManager enqueue failed", t)
-            openExternal(Uri.parse(url))
+            toast(R.string.download_failed)
         }
-    }
-
-    private fun fileNameFromTitle(title: String?, mime: String): String {
-        val base = (title ?: "download")
-            .replace(Regex("[\\\\/:*?\"<>|\\r\\n\\t]"), "_")
-            .trim()
-            .take(80)
-            .ifBlank { "download" }
-        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-        val hasExtension = base.substringAfterLast('.', "").let { it.length in 1..5 } &&
-            base.contains('.')
-        return when {
-            hasExtension -> base
-            extension != null -> "$base.$extension"
-            else -> base
-        }
-    }
-
-    private fun writeDownload(name: String, mime: String, data: ByteArray) {
-        queueDownload(
-            PendingDownload(
-                name = name,
-                mime = mime.ifBlank { "application/octet-stream" },
-                data = data
-            )
-        )
     }
 
     private fun queueDownload(download: PendingDownload) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             !hasPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         ) {
+            pendingLegacyDownload?.file?.delete()
             pendingLegacyDownload = download
             runOnUiThread {
                 legacyStorageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -1327,6 +1407,8 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             Log.e(TAG, "Download save failed", t)
             toastOnUi(R.string.download_failed)
+        } finally {
+            download.file.delete()
         }
     }
 
@@ -1344,7 +1426,7 @@ class MainActivity : AppCompatActivity() {
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("Unable to create MediaStore entry")
         try {
-            download.data.inputStream().use { input ->
+            download.file.inputStream().use { input ->
                 resolver.openOutputStream(uri)?.use { stream ->
                     input.copyTo(stream, DEFAULT_BUFFER_SIZE)
                     stream.flush()
@@ -1359,6 +1441,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun saveWithLegacyStorage(download: PendingDownload) {
         val directory = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -1367,8 +1450,22 @@ class MainActivity : AppCompatActivity() {
         if (!directory.exists() && !directory.mkdirs()) {
             throw IllegalStateException("Unable to create downloads directory")
         }
-        val file = File(directory, download.name)
-        file.writeBytes(download.data)
+        // Name is already sanitized to a single path segment; never
+        // overwrite an existing file silently.
+        var file = File(directory, download.name)
+        if (file.exists()) {
+            val dot = download.name.lastIndexOf('.')
+            val base = if (dot > 0) download.name.substring(0, dot) else download.name
+            val extension = if (dot > 0) download.name.substring(dot) else ""
+            var counter = 1
+            while (file.exists()) {
+                file = File(directory, "$base ($counter)$extension")
+                counter++
+            }
+        }
+        download.file.inputStream().use { input ->
+            FileOutputStream(file).use { output -> input.copyTo(output) }
+        }
         MediaScannerConnection.scanFile(
             this,
             arrayOf(file.absolutePath),
@@ -1380,8 +1477,13 @@ class MainActivity : AppCompatActivity() {
     private fun setupBackHandler() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (popupDialog?.isShowing == true) {
-                    dismissPopup()
+                val popup = popupWebView
+                if (popupDialog?.isShowing == true && popup != null) {
+                    if (popup.canGoBack()) {
+                        popup.goBack()
+                    } else {
+                        dismissPopup()
+                    }
                     return
                 }
                 if (::webView.isInitialized && webView.canGoBack()) {
@@ -1416,17 +1518,18 @@ class MainActivity : AppCompatActivity() {
         }
         val blocked = regionBlocked
         regionBlocked = false
-        val url = if (blocked) HOME_URL else webView.url
-        if (url.isNullOrBlank()) {
-            webView.loadUrl(HOME_URL)
-        } else if (blocked) {
-            webView.loadUrl(url)
-        } else {
-            webView.reload()
+        val crashed = crashedUrl
+        crashedUrl = null
+        when {
+            blocked -> webView.loadUrl(HOME_URL)
+            crashed != null -> webView.loadUrl(crashed)
+            webView.url.isNullOrBlank() -> webView.loadUrl(HOME_URL)
+            else -> webView.reload()
         }
     }
 
     private fun recoverFromRendererCrash() {
+        val urlToRestore = webView.url?.takeIf { it.isNotBlank() } ?: currentUrl
         try {
             webContainer.removeView(webView)
             webView.destroy()
@@ -1434,7 +1537,36 @@ class MainActivity : AppCompatActivity() {
             Log.w(TAG, "WebView cleanup after crash failed", t)
         }
         setupWebView()
-        showOffline(R.string.crash_title, R.string.crash_message)
+        val now = SystemClock.elapsedRealtime()
+        val crashLoop = now - lastCrashAt < 30_000L
+        lastCrashAt = now
+        if (crashLoop) {
+            // Second crash in quick succession: stop auto-reloading the
+            // page that keeps killing the renderer and let the user retry.
+            crashedUrl = urlToRestore
+            showOffline(R.string.crash_title, R.string.crash_message)
+        } else {
+            hideOffline()
+            progress.isVisible = true
+            webView.loadUrl(urlToRestore)
+        }
+    }
+
+    private fun clearSession() {
+        if (!::webView.isInitialized) return
+        dismissPopup()
+        CookieManager.getInstance().removeAllCookies {
+            webWorker.execute { flushCookies() }
+        }
+        WebStorage.getInstance().deleteAllData()
+        webView.clearCache(true)
+        webView.clearHistory()
+        webView.clearFormData()
+        regionBlocked = false
+        currentUrl = HOME_URL
+        hideOffline()
+        webView.loadUrl(HOME_URL)
+        toast(R.string.session_cleared)
     }
 
     private fun showOffline(@StringRes title: Int, @StringRes message: Int) {
@@ -1483,10 +1615,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        window.applyRefreshPreference()
-        popupDialog?.window?.applyRefreshPreference()
-        // A region block is decided by the network exit. The user usually leaves the
-        // app to switch the VPN region, so reload once they come back.
+        if (::webView.isInitialized) webView.onResume()
+        popupWebView?.onResume()
+        // A region block is decided by the network exit. The user usually
+        // leaves the app to switch the VPN region, so reload once they
+        // come back.
         if (regionBlocked && ::webView.isInitialized) {
             regionBlocked = false
             currentUrl = HOME_URL
@@ -1494,14 +1627,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        window.applyRefreshPreference()
-        popupDialog?.window?.applyRefreshPreference()
-    }
-
     override fun onPause() {
-        if (::webView.isInitialized) webWorker.execute { flushCookies() }
+        if (::webView.isInitialized) {
+            webWorker.execute { flushCookies() }
+            webView.onPause()
+        }
+        popupWebView?.onPause()
         sessionKeepAwake = false
         applyKeepAwake()
         super.onPause()
@@ -1511,9 +1642,25 @@ class MainActivity : AppCompatActivity() {
         dismissPopup()
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = null
+        fileChooserOwner = null
+        pendingCaptures.forEach { it.second.delete() }
         pendingCaptures.clear()
         pendingPermissionRequest?.deny()
         pendingPermissionRequest = null
+        pendingPermissionOwner = null
+        pendingLegacyDownload?.file?.delete()
+        pendingLegacyDownload = null
+        synchronized(blobExports) {
+            blobExports.values.forEach { export ->
+                try {
+                    export.stream.close()
+                } catch (t: Throwable) {
+                    // Already closed.
+                }
+                export.file.delete()
+            }
+            blobExports.clear()
+        }
         ioExecutor.shutdown()
         if (::webView.isInitialized) {
             try {
@@ -1532,42 +1679,6 @@ class MainActivity : AppCompatActivity() {
             CookieManager.getInstance().flush()
         } catch (t: Throwable) {
             Log.w(TAG, "Cookie flush failed", t)
-        }
-    }
-
-    inner class WebBridge {
-
-        @JavascriptInterface
-        fun receiveBlob(title: String?, mime: String?, base64: String?) {
-            if (base64.isNullOrEmpty()) {
-                toastOnUi(R.string.download_failed)
-                return
-            }
-            val resolvedMime = mime?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
-            val name = fileNameFromTitle(title, resolvedMime)
-            try {
-                ioExecutor.execute {
-                    try {
-                        writeDownload(name, resolvedMime, Base64.decode(base64, Base64.DEFAULT))
-                    } catch (t: Throwable) {
-                        Log.e(TAG, "Blob save failed", t)
-                        toastOnUi(R.string.download_failed)
-                    }
-                }
-            } catch (e: java.util.concurrent.RejectedExecutionException) {
-                Log.w(TAG, "Blob export arrived after WebView teardown", e)
-            }
-        }
-
-        @JavascriptInterface
-        fun receiveBlobError(message: String?) {
-            Log.w(TAG, "Blob export error: $message")
-            toastOnUi(R.string.download_failed)
-        }
-
-        @JavascriptInterface
-        fun scrollDiag(line: String?) {
-            ScrollDiag.log(this@MainActivity, line?.take(900) ?: "")
         }
     }
 }

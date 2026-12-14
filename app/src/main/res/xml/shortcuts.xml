@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="clear_session"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/clear_session"
+        android:shortcutLongLabel="@string/clear_session_long">
+        <intent
+            android:action="com.aistudiomobile.app.CLEAR_SESSION"
+            android:targetPackage="com.aistudiomobile.app"
+            android:targetClass="com.aistudiomobile.app.MainActivity" />
+    </shortcut>
+</shortcuts>

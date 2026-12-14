@@ -9,3 +9,7 @@
 .cxx
 /app/build
 /.kotlin
+# Signing material must never be committed
+*.jks
+*.keystore
+keystore.properties

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AI Studio</string>
+    <string name="app_name">AI Studio Mobile</string>
     <string name="close">Close</string>
     <string name="choose_file">Choose a file</string>
     <string name="popup_title">Sign in</string>
@@ -23,8 +23,10 @@
     <string name="download_too_large">File is too large to export</string>
 
     <string name="permission_denied">Microphone or camera access was denied</string>
-    <string name="permission_blocked">Android is blocking access. Check the camera/microphone privacy toggle or app permissions.</string>
     <string name="settings">Settings</string>
     <string name="press_back_again">Press back again to exit</string>
     <string name="no_browser">No app available to open this link</string>
+    <string name="clear_session">Sign out</string>
+    <string name="clear_session_long">Sign out and clear session</string>
+    <string name="session_cleared">Signed out. Session cleared.</string>
 </resources>
