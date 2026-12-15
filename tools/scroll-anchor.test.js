@@ -65,14 +65,18 @@ const sendButton = makeElement('button', { 'aria-label': 'Run' }, 0);
 const stopButton = makeElement('button', { 'aria-label': 'Stop' }, 0);
 
 class XMLHttpRequest {
-  open() {}
+  constructor() { this.listeners = {}; }
+  addEventListener(type, callback) { this.listeners[type] = callback; }
+  open(method, url) { this.url = url; }
   send() {}
+  finish() { if (this.listeners.loadend) this.listeners.loadend(); }
 }
 
 class MutationObserver {
   constructor(callback) { mutationCallback = callback; }
   observe() {}
 }
+let finishFetchStream;
 
 const document = {
   documentElement,
@@ -88,7 +92,15 @@ const document = {
 };
 const window = {
   top: null,
-  fetch: () => Promise.resolve({}),
+  fetch: () => Promise.resolve({
+    clone: () => ({
+      body: {
+        getReader: () => ({
+          read: () => new Promise(resolve => { finishFetchStream = resolve; })
+        })
+      }
+    })
+  }),
   scrollTo() { container.scrollTop = 9999; },
   scrollBy() { container.scrollTop += 9999; },
   getComputedStyle: () => ({ overflowY: 'auto', overflowX: 'hidden' })
@@ -137,13 +149,12 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
   container.scrollTop = 4990;
   assert.strictEqual(container.scrollTop, 3100, 'generation request is a fallback lock trigger');
 
-  generating = true;
   let touchPrevented = false;
   fire('touchmove', {
     cancelable: true,
     preventDefault() { touchPrevented = true; }
   });
-  assert(touchPrevented, 'touch scrolling is prevented while generation is active');
+  assert(touchPrevented, 'touch scrolling is prevented during a tracked fetch stream');
   container._scrollTop = 4900;
   fire('scroll', { target: container });
   assert.strictEqual(container.scrollTop, 3100, 'touch scroll retains the locked position');
@@ -153,7 +164,7 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
     cancelable: true,
     preventDefault() { wheelPrevented = true; }
   });
-  assert(wheelPrevented, 'wheel scrolling is prevented while generation is active');
+  assert(wheelPrevented, 'wheel scrolling is prevented during a tracked fetch stream');
   assert.strictEqual(container.scrollTop, 3100, 'wheel input does not release the lock');
 
   let keyPrevented = false;
@@ -164,13 +175,25 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
     composedPath: () => [nestedScroller, document],
     preventDefault() { keyPrevented = true; }
   });
-  assert(keyPrevented, 'keyboard scrolling is prevented while generation is active');
+  assert(keyPrevented, 'keyboard scrolling is prevented during a tracked fetch stream');
   assert.strictEqual(container.scrollTop, 3100, 'keyboard input does not release the lock');
 
-  generating = false;
+  finishFetchStream({ done: true });
+  await new Promise(resolve => setImmediate(resolve));
   fire('touchmove', { cancelable: true, preventDefault() {} });
   container.scrollTop = 2000;
-  assert.strictEqual(container.scrollTop, 2000, 'manual scrolling releases lock after generation');
+  assert.strictEqual(container.scrollTop, 2000, 'manual scrolling releases lock when fetch ends');
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', 'https://aistudio.google.com/GenerateContent');
+  container.scrollTop = 1500;
+  xhr.send();
+  container.scrollTop = 4990;
+  assert.strictEqual(container.scrollTop, 1500, 'XHR generation captures and holds the position');
+  xhr.finish();
+  fire('touchmove', { cancelable: true, preventDefault() {} });
+  container.scrollTop = 1800;
+  assert.strictEqual(container.scrollTop, 1800, 'manual scrolling releases lock after XHR ends');
 
   container.scrollTop = 1200;
   fire('keydown', {

@@ -104,8 +104,7 @@ internal object PageScripts {
           var restoring = false;
           var positions = new Map();
           var observedRoots = new WeakSet();
-          var originalElementMethods = {};
-          var originalWindowMethods = {};
+          var activeGenerationRequests = 0;
           var observer = new MutationObserver(onMutations);
 
           function remember(el) {
@@ -188,6 +187,7 @@ internal object PageScripts {
           }
 
           function isGenerating() {
+            if (activeGenerationRequests > 0) return true;
             var buttons = document.querySelectorAll('button, [role="button"]');
             for (var i = 0; i < buttons.length; i++) {
               var label = (
@@ -197,6 +197,35 @@ internal object PageScripts {
               if (label === 'stop' || label.indexOf('stop generating') === 0) return true;
             }
             return !!document.querySelector('[aria-busy="true"]');
+          }
+
+          function startGenerationRequest() {
+            activeGenerationRequests++;
+            freezeIfNeeded();
+          }
+
+          function finishGenerationRequest() {
+            activeGenerationRequests = Math.max(0, activeGenerationRequests - 1);
+          }
+
+          function observeFetchResponse(response) {
+            try {
+              var body = response.clone().body;
+              if (!body) {
+                finishGenerationRequest();
+                return;
+              }
+              var reader = body.getReader();
+              function readNext() {
+                reader.read().then(function (result) {
+                  if (result.done) finishGenerationRequest();
+                  else readNext();
+                }).catch(finishGenerationRequest);
+              }
+              readNext();
+            } catch (e) {
+              finishGenerationRequest();
+            }
           }
 
           function onManualScroll(event) {
@@ -214,7 +243,6 @@ internal object PageScripts {
               ['scrollTo', 'scrollBy', 'scrollIntoView'].forEach(function (name) {
                 var original = Element.prototype[name];
                 if (typeof original !== 'function') return;
-                originalElementMethods[name] = original;
                 Element.prototype[name] = function () {
                   if (frozen && !restoring) return;
                   return original.apply(this, arguments);
@@ -239,7 +267,6 @@ internal object PageScripts {
             ['scrollTo', 'scrollBy'].forEach(function (name) {
               var original = window[name];
               if (typeof original !== 'function') return;
-              originalWindowMethods[name] = original;
               window[name] = function () {
                 if (frozen && !restoring) return;
                 return original.apply(window, arguments);
@@ -304,8 +331,20 @@ internal object PageScripts {
           if (originalFetch) {
             window.fetch = function (input) {
               var url = typeof input === 'string' ? input : ((input && input.url) || '');
-              if (isGenerateRequest(url)) freezeIfNeeded();
-              return originalFetch.apply(this, arguments);
+              if (!isGenerateRequest(url)) return originalFetch.apply(this, arguments);
+              startGenerationRequest();
+              try {
+                return originalFetch.apply(this, arguments).then(function (response) {
+                  observeFetchResponse(response);
+                  return response;
+                }, function (error) {
+                  finishGenerationRequest();
+                  throw error;
+                });
+              } catch (error) {
+                finishGenerationRequest();
+                throw error;
+              }
             };
           }
           var originalOpen = XMLHttpRequest.prototype.open;
@@ -315,8 +354,24 @@ internal object PageScripts {
             return originalOpen.apply(this, arguments);
           };
           XMLHttpRequest.prototype.send = function () {
-            if (isGenerateRequest(this.__aiStudioScrollAnchorUrl)) freezeIfNeeded();
-            return originalSend.apply(this, arguments);
+            if (!isGenerateRequest(this.__aiStudioScrollAnchorUrl)) {
+              return originalSend.apply(this, arguments);
+            }
+            startGenerationRequest();
+            var xhr = this;
+            var finished = false;
+            function finish() {
+              if (finished) return;
+              finished = true;
+              finishGenerationRequest();
+            }
+            xhr.addEventListener('loadend', finish, { once: true });
+            try {
+              return originalSend.apply(this, arguments);
+            } catch (error) {
+              finish();
+              throw error;
+            }
           };
 
           document.addEventListener('scroll', restore, true);
