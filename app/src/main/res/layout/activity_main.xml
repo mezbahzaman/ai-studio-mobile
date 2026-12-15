@@ -48,9 +48,7 @@
             android:padding="0dp"
             android:text="↑"
             android:textSize="18sp"
-            app:cornerRadius="22dp"
-            app:insetBottom="0dp"
-            app:insetTop="0dp" />
+            app:cornerRadius="22dp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/jumpEnd"
@@ -64,9 +62,7 @@
             android:padding="0dp"
             android:text="↓"
             android:textSize="18sp"
-            app:cornerRadius="22dp"
-            app:insetBottom="0dp"
-            app:insetTop="0dp" />
+            app:cornerRadius="22dp" />
     </LinearLayout>
 
 </FrameLayout>
