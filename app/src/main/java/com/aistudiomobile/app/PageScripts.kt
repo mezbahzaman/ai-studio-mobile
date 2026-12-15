@@ -88,4 +88,129 @@ internal object PageScripts {
           }
         })();
     """.trimIndent()
+
+    /**
+     * Keep AI Studio from following the bottom of a streaming reply. The
+     * current viewport stays fixed until the user starts scrolling manually.
+     */
+    val REPLY_SCROLL_PIN = """
+        (function () {
+          if (window.top !== window) return;
+          if (location.hostname !== 'aistudio.google.com') return;
+
+          function isGenerate(url) {
+            url = String(url || '');
+            if (/BidiGenerateContent/i.test(url)) return false;
+            return /GenerateContent\b/i.test(url);
+          }
+
+          var activeRequests = 0;
+          var pinned = false;
+          var anchorY = 0;
+          var restoring = false;
+          var originalScrollTo = window.scrollTo;
+          var originalScrollBy = window.scrollBy;
+          var originalScrollIntoView = Element.prototype.scrollIntoView;
+
+          function begin() {
+            if (activeRequests++ === 0) {
+              anchorY = window.scrollY;
+              pinned = true;
+            }
+          }
+
+          function finish() {
+            activeRequests = Math.max(0, activeRequests - 1);
+            if (activeRequests === 0) pinned = false;
+          }
+
+          function allowManualScroll() {
+            if (pinned) {
+              pinned = false;
+            }
+          }
+
+          window.addEventListener('wheel', allowManualScroll, { passive: true });
+          window.addEventListener('touchmove', allowManualScroll, { passive: true });
+          window.addEventListener('keydown', function (event) {
+            var target = event.target;
+            var tagName = target && target.tagName || '';
+            if (/^(ArrowDown|ArrowUp|PageDown|PageUp|Home|End| )$/.test(event.key) &&
+                !/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(tagName) &&
+                !(target && target.isContentEditable)) {
+              allowManualScroll();
+            }
+          }, true);
+
+          window.addEventListener('scroll', function () {
+            if (!pinned || restoring || Math.abs(window.scrollY - anchorY) < 1) return;
+            restoring = true;
+            originalScrollTo.call(window, window.scrollX, anchorY);
+            window.requestAnimationFrame(function () { restoring = false; });
+          }, { passive: true });
+
+          window.scrollTo = function () {
+            if (!pinned) return originalScrollTo.apply(this, arguments);
+          };
+          window.scrollBy = function () {
+            if (!pinned) return originalScrollBy.apply(this, arguments);
+          };
+          window.scroll = window.scrollTo;
+          Element.prototype.scrollIntoView = function () {
+            if (!pinned) return originalScrollIntoView.apply(this, arguments);
+          };
+
+          function watchResponse(response) {
+            try {
+              var body = response.clone().body;
+              if (!body) { finish(); return; }
+              var reader = body.getReader();
+              function drain() {
+                reader.read().then(function (chunk) {
+                  if (chunk.done) finish();
+                  else drain();
+                }).catch(finish);
+              }
+              drain();
+            } catch (e) {
+              finish();
+            }
+          }
+
+          var originalFetch = window.fetch;
+          if (originalFetch) {
+            window.fetch = function (input) {
+              var url = typeof input === 'string' ? input : ((input && input.url) || '');
+              if (!isGenerate(url)) return originalFetch.apply(this, arguments);
+              begin();
+              try {
+                return originalFetch.apply(this, arguments).then(function (response) {
+                  watchResponse(response);
+                  return response;
+                }, function (error) {
+                  finish();
+                  throw error;
+                });
+              } catch (error) {
+                finish();
+                throw error;
+              }
+            };
+          }
+
+          var originalOpen = XMLHttpRequest.prototype.open;
+          var originalSend = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.open = function (method, url) {
+            this.__aiStudioScrollPinUrl = String(url || '');
+            return originalOpen.apply(this, arguments);
+          };
+          XMLHttpRequest.prototype.send = function () {
+            if (isGenerate(this.__aiStudioScrollPinUrl)) {
+              begin();
+              this.addEventListener('loadend', finish, { once: true });
+            }
+            return originalSend.apply(this, arguments);
+          };
+        })();
+    """.trimIndent()
 }
