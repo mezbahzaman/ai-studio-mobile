@@ -90,9 +90,8 @@ internal object PageScripts {
     """.trimIndent()
 
     /**
-     * Pin the beginning of each new AI Studio reply while it streams. AI Studio
-     * scrolls a nested chat container, so guard and anchor that container
-     * rather than relying on window scroll position.
+     * Hold every scrollable in AI Studio at the position it had when the
+     * prompt was submitted. This avoids depending on AI Studio's chat markup.
      */
     val SCROLL_ANCHOR = """
         (function () {
@@ -101,268 +100,214 @@ internal object PageScripts {
           if (window.__aiStudioScrollAnchor) return;
           window.__aiStudioScrollAnchor = true;
 
-          var ARM_WINDOW_MS = 45000;
-          var SETTLE_MS = 3000;
-          var MAX_PIN_MS = 10 * 60 * 1000;
-          var TOP_OFFSET_PX = 170;
+          var frozen = false;
+          var restoring = false;
+          var positions = new Map();
+          var observedRoots = new WeakSet();
+          var originalElementMethods = {};
+          var originalWindowMethods = {};
+          var observer = new MutationObserver(onMutations);
 
-          var armedAt = 0;
-          var pin = null;
-          var applyingPin = false;
-
-          function now() { return Date.now(); }
-
-          function guardActive() {
-            return !!pin || (armedAt > 0 && now() - armedAt < ARM_WINDOW_MS);
-          }
-
-          function installScrollGuard() {
-            try {
-              if (typeof Element !== 'undefined' && Element.prototype) {
-                ['scrollTo', 'scrollBy', 'scrollIntoView'].forEach(function (name) {
-                  var original = Element.prototype[name];
-                  if (typeof original !== 'function') return;
-                  Element.prototype[name] = function () {
-                    if (guardActive() && !applyingPin) return;
-                    return original.apply(this, arguments);
-                  };
-                });
-                var descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
-                if (descriptor && descriptor.set && descriptor.configurable) {
-                  var originalSet = descriptor.set;
-                  var originalGet = descriptor.get;
-                  Object.defineProperty(Element.prototype, 'scrollTop', {
-                    configurable: true,
-                    enumerable: descriptor.enumerable,
-                    get: function () { return originalGet.call(this); },
-                    set: function (value) {
-                      if (guardActive() && !applyingPin && pin &&
-                          pin.scrollers.indexOf(this) >= 0) return;
-                      originalSet.call(this, value);
-                    }
-                  });
-                }
-              }
-              ['scrollTo', 'scrollBy'].forEach(function (name) {
-                var original = window[name];
-                if (typeof original !== 'function') return;
-                window[name] = function () {
-                  if (guardActive() && !applyingPin) return;
-                  return original.apply(window, arguments);
-                };
-              });
-            } catch (e) {
+          function remember(el) {
+            if (!positions.has(el)) {
+              positions.set(el, { top: el.scrollTop, left: el.scrollLeft });
             }
-          }
-
-          var knownTurns = new WeakSet();
-          var baselineReady = false;
-
-          function turns() {
-            return document.querySelectorAll('ms-chat-turn');
-          }
-
-          function turnRole(turn) {
-            var role = turn.getAttribute && turn.getAttribute('data-turn-role');
-            if (role) return role.toLowerCase();
-            if (turn.querySelector('.user-prompt-container, [data-turn-role="User"]')) return 'user';
-            if (turn.querySelector('.model-prompt-container, [data-turn-role="Model"]')) return 'model';
-            return '';
           }
 
           function isScrollable(el) {
-            if (!el) return false;
+            if (!el || !el.scrollHeight || !el.clientHeight) return false;
+            if (el.scrollHeight <= el.clientHeight + 1 &&
+                el.scrollWidth <= el.clientWidth + 1) return false;
             var style = window.getComputedStyle(el);
-            var overflowY = style ? style.overflowY : '';
-            return (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
-              el.scrollHeight > el.clientHeight + 4;
+            return !!style && /(auto|scroll|overlay)/.test(style.overflowY + ' ' + style.overflowX);
           }
 
-          function scrollersFor(turn) {
-            var found = [];
-            function add(el) { if (el && found.indexOf(el) < 0) found.push(el); }
-            var named = document.querySelector('ms-autoscroll-container');
-            if (named) {
-              add(named);
-              if (named.querySelectorAll) {
-                var inner = named.querySelectorAll('div, section, main');
-                for (var j = 0; j < inner.length; j++) {
-                  if (isScrollable(inner[j])) add(inner[j]);
-                }
+          function scan(root) {
+            if (!root) return;
+            if (root.nodeType === 1 && (isScrollable(root) ||
+                root === document.scrollingElement || root === document.documentElement)) {
+              remember(root);
+            }
+            if (root.shadowRoot) {
+              watchRoot(root.shadowRoot);
+              scan(root.shadowRoot);
+            }
+            if (!root.querySelectorAll) return;
+            var nodes = root.querySelectorAll('*');
+            for (var i = 0; i < nodes.length; i++) {
+              var el = nodes[i];
+              if (isScrollable(el)) remember(el);
+              if (el.shadowRoot) {
+                watchRoot(el.shadowRoot);
+                scan(el.shadowRoot);
               }
             }
-            var el = turn;
-            while (el && el !== document.body) {
-              if (isScrollable(el)) add(el);
-              el = el.parentElement;
-            }
-            add(document.scrollingElement || document.documentElement);
-            return found;
           }
 
-          function latestModelTurn() {
-            var list = turns();
-            for (var i = list.length - 1; i >= 0; i--) {
-              if (turnRole(list[i]) === 'model') return list[i];
-            }
-            return null;
+          function watchRoot(root) {
+            if (observedRoots.has(root)) return;
+            observedRoots.add(root);
+            observer.observe(root, { childList: true, subtree: true });
           }
 
-          function anchorScrollTop(container, turn) {
-            var cRect = container.getBoundingClientRect();
-            var tRect = turn.getBoundingClientRect();
-            var top = container.scrollTop + (tRect.top - cRect.top) - TOP_OFFSET_PX;
-            var max = Math.max(0, container.scrollHeight - container.clientHeight);
-            return Math.max(0, Math.min(top, max));
-          }
-
-          function isGenerating() {
-            var buttons = document.querySelectorAll('button, [role="button"]');
-            for (var i = 0; i < buttons.length; i++) {
-              var label = (buttons[i].getAttribute('aria-label') || buttons[i].textContent || '').trim().toLowerCase();
-              if (label === 'stop' || label.indexOf('stop generating') === 0) return true;
-            }
-            return !!document.querySelector('[aria-busy="true"]');
-          }
-
-          function applyPin() {
-            if (!pin) return;
-            if (!pin.turn.isConnected) {
-              var replacement = latestModelTurn();
-              if (!replacement) { pin = null; return; }
-              pin.turn = replacement;
-              pin.scrollers = scrollersFor(replacement);
-              pin.lastHeight = replacement.offsetHeight || 0;
-              pin.lastGrowthAt = now();
-            }
-            if (now() - pin.startedAt > MAX_PIN_MS) { pin = null; return; }
-            var height = pin.turn.offsetHeight || 0;
-            if (height !== pin.lastHeight) {
-              pin.lastHeight = height;
-              pin.lastGrowthAt = now();
-            } else if (!isGenerating() && now() - pin.lastGrowthAt > SETTLE_MS &&
-                now() - pin.startedAt > SETTLE_MS) {
-              pin = null;
-              return;
-            }
-            applyingPin = true;
-            pin.applying = true;
-            for (var i = 0; i < pin.scrollers.length; i++) {
-              var scroller = pin.scrollers[i];
-              var target = anchorScrollTop(scroller, pin.turn);
-              if (Math.abs(scroller.scrollTop - target) > 2) {
-                scroller.scrollTop = target;
+          function onMutations(mutations) {
+            if (!frozen) return;
+            for (var i = 0; i < mutations.length; i++) {
+              for (var j = 0; j < mutations[i].addedNodes.length; j++) {
+                scan(mutations[i].addedNodes[j]);
               }
             }
-            applyingPin = false;
-            requestAnimationFrame(function () { if (pin) pin.applying = false; });
+            restore();
           }
 
-          function startPin(turn) {
-            pin = {
-              turn: turn,
-              scrollers: scrollersFor(turn),
-              startedAt: now(),
-              lastGrowthAt: now(),
-              lastHeight: turn.offsetHeight || 0
-            };
-            applyPin();
-            var observer = new MutationObserver(function () {
-              if (!pin) { observer.disconnect(); return; }
-              applyPin();
+          function restore() {
+            if (!frozen || restoring) return;
+            restoring = true;
+            positions.forEach(function (position, el) {
+              if (!el.isConnected) return;
+              if (el.scrollTop !== position.top) el.scrollTop = position.top;
+              if (el.scrollLeft !== position.left) el.scrollLeft = position.left;
             });
-            observer.observe(turn, { childList: true, subtree: true, characterData: true });
-            var timer = setInterval(function () {
-              if (!pin) { clearInterval(timer); observer.disconnect(); return; }
-              applyPin();
-            }, 50);
+            restoring = false;
           }
 
-          function arm() { armedAt = now(); }
+          function freeze() {
+            positions.clear();
+            frozen = true;
+            scan(document.documentElement);
+            restore();
+          }
 
+          function freezeIfNeeded() {
+            if (!frozen) freeze();
+          }
+
+          function release() {
+            frozen = false;
+            positions.clear();
+          }
+
+          function installScrollGuard() {
+            if (typeof Element !== 'undefined' && Element.prototype) {
+              ['scrollTo', 'scrollBy', 'scrollIntoView'].forEach(function (name) {
+                var original = Element.prototype[name];
+                if (typeof original !== 'function') return;
+                originalElementMethods[name] = original;
+                Element.prototype[name] = function () {
+                  if (frozen && !restoring) return;
+                  return original.apply(this, arguments);
+                };
+              });
+              ['scrollTop', 'scrollLeft'].forEach(function (name) {
+                var descriptor = Object.getOwnPropertyDescriptor(Element.prototype, name);
+                if (!descriptor || !descriptor.set || !descriptor.get || !descriptor.configurable) return;
+                var originalGet = descriptor.get;
+                var originalSet = descriptor.set;
+                Object.defineProperty(Element.prototype, name, {
+                  configurable: true,
+                  enumerable: descriptor.enumerable,
+                  get: function () { return originalGet.call(this); },
+                  set: function (value) {
+                    if (frozen && !restoring && positions.has(this)) return;
+                    originalSet.call(this, value);
+                  }
+                });
+              });
+            }
+            ['scrollTo', 'scrollBy'].forEach(function (name) {
+              var original = window[name];
+              if (typeof original !== 'function') return;
+              originalWindowMethods[name] = original;
+              window[name] = function () {
+                if (frozen && !restoring) return;
+                return original.apply(window, arguments);
+              };
+            });
+          }
+
+          function composedPath(event) {
+            return event.composedPath ? event.composedPath() : [event.target];
+          }
+
+          function labelFor(el) {
+            if (!el || !el.getAttribute) return '';
+            return [
+              el.getAttribute('aria-label'),
+              el.getAttribute('title'),
+              el.getAttribute('data-tooltip'),
+              el.textContent
+            ].join(' ').toLowerCase();
+          }
+
+          function isSubmit(event) {
+            var path = composedPath(event);
+            for (var i = 0; i < path.length; i++) {
+              var el = path[i];
+              var tag = el && el.tagName ? el.tagName.toLowerCase() : '';
+              var role = el && el.getAttribute ? el.getAttribute('role') : '';
+              if ((tag === 'button' || role === 'button') &&
+                  /\brun\b|\bsend\b|submit|generate/.test(labelFor(el))) return true;
+            }
+            return false;
+          }
+
+          function isPromptEditor(event) {
+            var path = composedPath(event);
+            for (var i = 0; i < path.length; i++) {
+              var el = path[i];
+              var tag = el && el.tagName ? el.tagName.toLowerCase() : '';
+              var role = el && el.getAttribute ? el.getAttribute('role') : '';
+              if (tag === 'textarea' || tag === 'input' || role === 'textbox' ||
+                  (el && el.isContentEditable)) return true;
+            }
+            return false;
+          }
+
+          document.addEventListener('pointerdown', function (event) {
+            if (isSubmit(event)) freeze();
+          }, true);
           document.addEventListener('click', function (event) {
-            var el = event.target;
-            var button = el && el.closest ? el.closest('button, [role="button"]') : null;
-            if (!button) return;
-            var label = (button.getAttribute('aria-label') || button.textContent || '').toLowerCase();
-            if (/\brun\b|\bsend\b|submit/.test(label)) arm();
+            if (isSubmit(event)) freeze();
           }, true);
-
+          document.addEventListener('submit', freeze, true);
           document.addEventListener('keydown', function (event) {
-            if (event.key !== 'Enter') return;
-            var el = event.target;
-            var tag = el && el.tagName ? el.tagName.toLowerCase() : '';
-            if (tag === 'textarea' || (el && el.isContentEditable)) {
-              if (event.ctrlKey || event.metaKey || !event.shiftKey) arm();
-            }
+            if (event.key === 'Enter' && !event.shiftKey && isPromptEditor(event)) freeze();
           }, true);
 
-          document.addEventListener('scroll', function (event) {
-            if (!pin || pin.applying) return;
-            if (pin.scrollers.indexOf(event.target) >= 0 || event.target === document) {
-              applyPin();
-            }
-          }, true);
+          function isGenerateRequest(url) {
+            url = String(url || '');
+            return !/BidiGenerateContent/i.test(url) && /GenerateContent\b/i.test(url);
+          }
+          var originalFetch = window.fetch;
+          if (originalFetch) {
+            window.fetch = function (input) {
+              var url = typeof input === 'string' ? input : ((input && input.url) || '');
+              if (isGenerateRequest(url)) freezeIfNeeded();
+              return originalFetch.apply(this, arguments);
+            };
+          }
+          var originalOpen = XMLHttpRequest.prototype.open;
+          var originalSend = XMLHttpRequest.prototype.send;
+          XMLHttpRequest.prototype.open = function (method, url) {
+            this.__aiStudioScrollAnchorUrl = String(url || '');
+            return originalOpen.apply(this, arguments);
+          };
+          XMLHttpRequest.prototype.send = function () {
+            if (isGenerateRequest(this.__aiStudioScrollAnchorUrl)) freezeIfNeeded();
+            return originalSend.apply(this, arguments);
+          };
 
+          document.addEventListener('scroll', restore, true);
           ['touchmove', 'wheel'].forEach(function (type) {
-            document.addEventListener(type, function () {
-              pin = null;
-              armedAt = 0;
-            }, { passive: true, capture: true });
+            document.addEventListener(type, release, { passive: true, capture: true });
           });
           document.addEventListener('keydown', function (event) {
-            if (['PageDown', 'PageUp', 'End', 'Home', 'ArrowDown', 'ArrowUp', ' '].indexOf(event.key) >= 0) {
-              var el = event.target;
-              var tag = el && el.tagName ? el.tagName.toLowerCase() : '';
-              if (tag !== 'textarea' && tag !== 'input' && !(el && el.isContentEditable)) {
-                pin = null;
-                armedAt = 0;
-              }
-            }
+            if (['PageDown', 'PageUp', 'End', 'Home', 'ArrowDown', 'ArrowUp', ' '].indexOf(event.key) < 0) return;
+            if (!isPromptEditor(event)) release();
           }, true);
 
-          var scanScheduled = false;
-          function scheduleScan() {
-            if (scanScheduled) return;
-            scanScheduled = true;
-            requestAnimationFrame(function () { scanScheduled = false; scanTurns(); });
-          }
-
-          function scanTurns() {
-            var list = turns();
-            var fresh = [];
-            for (var i = 0; i < list.length; i++) {
-              if (!knownTurns.has(list[i])) { knownTurns.add(list[i]); fresh.push(list[i]); }
-            }
-            if (!baselineReady || fresh.length === 0) return;
-            if (fresh.length > 2) return;
-            for (var j = 0; j < fresh.length; j++) {
-              var turn = fresh[j];
-              var role = turnRole(turn);
-              if (role === 'user') { arm(); continue; }
-              if (role === 'model' && now() - armedAt < ARM_WINDOW_MS) {
-                armedAt = 0;
-                (function (modelTurn) {
-                  requestAnimationFrame(function () { startPin(modelTurn); });
-                  setTimeout(function () { if (pin && pin.turn === modelTurn) applyPin(); }, 350);
-                })(turn);
-              }
-            }
-          }
-
-          function begin() {
-            scanTurns();
-            setTimeout(function () { scanTurns(); baselineReady = true; }, 2500);
-            var observer = new MutationObserver(scheduleScan);
-            observer.observe(document.documentElement, { childList: true, subtree: true });
-          }
-
+          watchRoot(document.documentElement);
           installScrollGuard();
-          if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', begin, true);
-          } else {
-            begin();
-          }
         })();
     """.trimIndent()
 }

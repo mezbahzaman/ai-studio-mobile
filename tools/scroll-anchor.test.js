@@ -1,5 +1,5 @@
-// Simulate AI Studio's nested chat scroller and verify the reply stays pinned
-// at its beginning while streaming, until the reader scrolls manually.
+// Verify scroll position is captured on prompt submission, held against
+// nested WebView scrolling, and released by a deliberate user gesture.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -17,116 +17,136 @@ assert(activity.includes('PageScripts.SCROLL_ANCHOR'),
   'scroll anchor script must be installed in the WebView');
 
 const listeners = {};
-const mutationCallbacks = [];
-let turns = [];
-let generating = true;
-const stopButton = { getAttribute: () => null, textContent: 'Stop' };
-
-const container = {
-  scrollTop: 0,
-  scrollHeight: 5000,
-  clientHeight: 800,
-  getBoundingClientRect: () => ({ top: 0 }),
-  querySelectorAll: () => []
+let mutationCallback;
+const documentElement = {
+  nodeType: 1,
+  querySelectorAll: () => [container, nestedScroller, promptEditor, sendButton]
 };
 
-function makeTurn(role, top) {
-  return {
+function makeElement(tagName, attrs, initialTop) {
+  const element = {
+    nodeType: 1,
+    tagName: tagName.toUpperCase(),
+    scrollHeight: 5000,
+    clientHeight: 800,
+    scrollWidth: 100,
+    clientWidth: 100,
     isConnected: true,
-    offsetHeight: 400,
-    parentElement: container,
-    getAttribute: name => name === 'data-turn-role' ? role : null,
-    querySelector: () => null,
-    getBoundingClientRect: () => ({ top: top - container.scrollTop })
+    textContent: '',
+    getAttribute(name) { return attrs[name] || null; },
+    querySelectorAll: () => []
   };
+  element._scrollTop = initialTop || 0;
+  Object.setPrototypeOf(element, Element.prototype);
+  return element;
 }
 
-const sandbox = {
-  console,
-  setTimeout,
-  setInterval,
-  clearInterval,
-  WeakSet,
-  Date,
-  Math,
-  JSON,
-  location: { hostname: 'aistudio.google.com' },
-  requestAnimationFrame: callback => { callback(); return 1; },
-  MutationObserver: class {
-    constructor(callback) { this.callback = callback; mutationCallbacks.push(callback); }
-    observe() {}
-    disconnect() {}
-  },
-  document: {
-    readyState: 'complete',
-    body: {},
-    documentElement: {},
-    scrollingElement: container,
-    querySelectorAll: selector => selector === 'ms-chat-turn'
-      ? turns.slice()
-      : (selector.indexOf('button') === 0 && generating ? [stopButton] : []),
-    querySelector: selector => selector === 'ms-autoscroll-container' ? container : null,
-    addEventListener: (type, callback) => {
-      (listeners[type] = listeners[type] || []).push(callback);
-    }
-  }
-};
-
-class FakeElement {
-  scrollTo() { this.scrollTop = 9999; }
-  scrollBy() { this.scrollTop = 9999; }
+class Element {
+  scrollTo(x, y) { this.scrollTop = y; }
+  scrollBy(x, y) { this.scrollTop += y; }
   scrollIntoView() { this.scrollTop = 9999; }
 }
-
-Object.defineProperty(FakeElement.prototype, 'scrollTop', {
+Object.defineProperty(Element.prototype, 'scrollTop', {
   configurable: true,
   get() { return this._scrollTop || 0; },
   set(value) { this._scrollTop = value; }
 });
-Object.setPrototypeOf(container, FakeElement.prototype);
-container._scrollTop = container.scrollTop;
-delete container.scrollTop;
-sandbox.Element = FakeElement;
-sandbox.window = sandbox;
-sandbox.window.top = sandbox;
-sandbox.window.getComputedStyle = () => ({ overflowY: 'auto' });
+Object.defineProperty(Element.prototype, 'scrollLeft', {
+  configurable: true,
+  get() { return this._scrollLeft || 0; },
+  set(value) { this._scrollLeft = value; }
+});
 
-vm.createContext(sandbox);
-vm.runInContext(match[1], sandbox);
+const container = makeElement('div', {}, 2400);
+const nestedScroller = makeElement('section', {}, 35);
+const promptEditor = makeElement('textarea', {}, 0);
+const sendButton = makeElement('button', { 'aria-label': 'Run' }, 0);
 
-const fireMutations = () => mutationCallbacks.slice().forEach(callback => callback());
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+class XMLHttpRequest {
+  open() {}
+  send() {}
+}
+
+class MutationObserver {
+  constructor(callback) { mutationCallback = callback; }
+  observe() {}
+}
+
+const document = {
+  documentElement,
+  scrollingElement: container,
+  body: {},
+  addEventListener(type, callback) {
+    (listeners[type] = listeners[type] || []).push(callback);
+  }
+};
+const window = {
+  top: null,
+  fetch: () => Promise.resolve({}),
+  scrollTo() { container.scrollTop = 9999; },
+  scrollBy() { container.scrollTop += 9999; },
+  getComputedStyle: () => ({ overflowY: 'auto', overflowX: 'hidden' })
+};
+window.top = window;
+
+vm.runInNewContext(match[1], {
+  window,
+  document,
+  location: { hostname: 'aistudio.google.com' },
+  Element,
+  XMLHttpRequest,
+  MutationObserver,
+  Map,
+  WeakSet
+});
+
+function fire(type, event) {
+  (listeners[type] || []).forEach(callback => callback(event));
+}
+const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
 
 (async () => {
-  await sleep(2600);
-  turns = [makeTurn('User', 1000)];
-  fireMutations();
+  fire('pointerdown', pathEvent(sendButton));
+  assert.strictEqual(container.scrollTop, 2400, 'send starts at current page position');
+  assert.strictEqual(nestedScroller.scrollTop, 35, 'nested scroll position is captured');
 
-  const model = makeTurn('Model', 1400);
-  turns.push(model);
-  container.scrollTop = 4200;
-  fireMutations();
-  assert.strictEqual(container.scrollTop, 1230, 'pin begins at the start of the reply');
+  container.scrollTop = 4990;
+  nestedScroller.scrollTop = 900;
+  assert.strictEqual(container.scrollTop, 2400, 'page auto-scroll is blocked');
+  assert.strictEqual(nestedScroller.scrollTop, 35, 'nested auto-scroll is blocked');
+  nestedScroller.scrollIntoView();
+  nestedScroller.scrollTo(0, 9999);
+  assert.strictEqual(nestedScroller.scrollTop, 35, 'element scroll methods are blocked');
 
-  container.scrollTop = 4600;
-  model.offsetHeight = 900;
-  fireMutations();
-  assert.strictEqual(container.scrollTop, 1230, 'pin holds while the reply grows');
+  container._scrollTop = 4990; // Simulate browser-native scrolling bypassing JS setters.
+  fire('scroll', { target: container });
+  assert.strictEqual(container.scrollTop, 2400, 'native scroll event restores captured position');
 
-  container.scrollTo(0, 9999);
-  assert.strictEqual(container.scrollTop, 1230, 'site scrollTo is blocked while pinned');
-  container.scrollTop = 9999;
-  assert.strictEqual(container.scrollTop, 1230, 'site scrollTop writes are blocked');
-
-  await sleep(3400);
-  container.scrollTop = 4600;
-  fireMutations();
-  assert.strictEqual(container.scrollTop, 1230, 'pin holds through the thinking phase');
-
-  (listeners.touchmove || []).forEach(callback => callback({}));
+  fire('touchmove', {});
   container.scrollTop = 2000;
-  fireMutations();
-  assert.strictEqual(container.scrollTop, 2000, 'manual scrolling releases the pin');
+  assert.strictEqual(container.scrollTop, 2000, 'manual scrolling releases the lock');
+
+  container.scrollTop = 3100;
+  await window.fetch('https://aistudio.google.com/GenerateContent');
+  container.scrollTop = 4990;
+  assert.strictEqual(container.scrollTop, 3100, 'generation request is a fallback lock trigger');
+
+  fire('touchmove', {});
+  container.scrollTop = 1200;
+  fire('keydown', {
+    key: 'Enter',
+    shiftKey: false,
+    target: promptEditor,
+    composedPath: () => [promptEditor, document]
+  });
+  container.scrollTop = 4900;
+  assert.strictEqual(container.scrollTop, 1200, 'prompt keyboard submission locks its position');
+
+  const dynamicScroller = makeElement('div', {}, 20);
+  mutationCallback([{ addedNodes: [dynamicScroller] }]);
+  dynamicScroller._scrollTop = 400;
+  fire('scroll', { target: dynamicScroller });
+  assert.strictEqual(dynamicScroller.scrollTop, 20, 'new scrollers are captured during a response');
 
   console.log('scroll-anchor: all assertions passed');
 })().catch(error => {
