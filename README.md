@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.png" alt="AI Studio Mobile logo" width="96" />
+</p>
+
 # AI Studio Mobile
 
 A lightweight Android client for [Google AI Studio](https://aistudio.google.com).
