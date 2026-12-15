@@ -205,12 +205,23 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
   container.scrollTop = 2100;
   assert.strictEqual(container.scrollTop, 2100, 'stale request state cannot lock scrolling forever');
 
+  finishFetchStream({ done: true });
+  await new Promise(resolve => setImmediate(resolve));
   container.scrollTop = 3100;
+  fire('pointerdown', pathEvent(sendButton));
+  await window.fetch('https://aistudio.google.com/GenerateContent');
+  container.scrollTop = 4990;
+  assert.strictEqual(container.scrollTop, 3100, 'next generation locks at the current position');
+  generating = true; // Stop control can remain visible briefly after the stream ends.
   finishFetchStream({ done: true });
   await new Promise(resolve => setImmediate(resolve));
   fire('touchmove', { cancelable: true, preventDefault() {} });
+  container.scrollTop = 2200;
+  assert.strictEqual(container.scrollTop, 3100, 'short request handoff grace retains the lock');
+  now += 401;
+  fire('touchmove', { cancelable: true, preventDefault() {} });
   container.scrollTop = 2000;
-  assert.strictEqual(container.scrollTop, 2000, 'manual scrolling releases lock when fetch ends');
+  assert.strictEqual(container.scrollTop, 2000, 'scroll unlocks promptly after fetch completion');
 
   const xhr = new XMLHttpRequest();
   xhr.open('POST', 'https://aistudio.google.com/GenerateContent');
@@ -219,9 +230,10 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
   container.scrollTop = 4990;
   assert.strictEqual(container.scrollTop, 1500, 'XHR generation captures and holds the position');
   xhr.finish();
+  now += 401;
   fire('touchmove', { cancelable: true, preventDefault() {} });
   container.scrollTop = 1800;
-  assert.strictEqual(container.scrollTop, 1800, 'manual scrolling releases lock after XHR ends');
+  assert.strictEqual(container.scrollTop, 1800, 'scroll unlocks promptly after XHR completion');
 
   container.scrollTop = 1200;
   fire('keydown', {

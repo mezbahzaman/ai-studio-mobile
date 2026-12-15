@@ -106,6 +106,8 @@ internal object PageScripts {
           var observedRoots = new WeakSet();
           var activeGenerationRequests = 0;
           var generationRequestStartedAt = 0;
+          var trackedGenerationRequest = false;
+          var generationRequestCompletedAt = 0;
           var observer = new MutationObserver(onMutations);
 
           function remember(el) {
@@ -174,6 +176,8 @@ internal object PageScripts {
           function freeze() {
             positions.clear();
             frozen = true;
+            trackedGenerationRequest = false;
+            generationRequestCompletedAt = 0;
             scan(document.documentElement);
             restore();
           }
@@ -187,7 +191,7 @@ internal object PageScripts {
             positions.clear();
           }
 
-          function isGenerating() {
+          function hasGeneratingIndicator() {
             var roots = [document];
             var visited = new WeakSet();
             while (roots.length > 0) {
@@ -208,22 +212,39 @@ internal object PageScripts {
                 if (nodes[j].shadowRoot) roots.push(nodes[j].shadowRoot);
               }
             }
+            return false;
+          }
+
+          function isGenerating() {
             if (activeGenerationRequests > 0 &&
                 Date.now() - generationRequestStartedAt < 10000) return true;
-            activeGenerationRequests = 0;
-            generationRequestStartedAt = 0;
-            return false;
+            if (activeGenerationRequests > 0) {
+              if (hasGeneratingIndicator()) return true;
+              activeGenerationRequests = 0;
+              generationRequestStartedAt = 0;
+              generationRequestCompletedAt = Date.now();
+              return false;
+            }
+            if (trackedGenerationRequest) {
+              return Date.now() - generationRequestCompletedAt < 400;
+            }
+            return hasGeneratingIndicator();
           }
 
           function startGenerationRequest() {
             if (activeGenerationRequests === 0) generationRequestStartedAt = Date.now();
             activeGenerationRequests++;
             freezeIfNeeded();
+            trackedGenerationRequest = true;
+            generationRequestCompletedAt = 0;
           }
 
           function finishGenerationRequest() {
             activeGenerationRequests = Math.max(0, activeGenerationRequests - 1);
-            if (activeGenerationRequests === 0) generationRequestStartedAt = 0;
+            if (activeGenerationRequests === 0) {
+              generationRequestStartedAt = 0;
+              generationRequestCompletedAt = Date.now();
+            }
           }
 
           function observeFetchResponse(response) {
