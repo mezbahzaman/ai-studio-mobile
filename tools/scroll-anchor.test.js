@@ -154,7 +154,7 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
     cancelable: true,
     preventDefault() { touchPrevented = true; }
   });
-  assert(touchPrevented, 'touch scrolling is prevented during a tracked fetch stream');
+  assert(!touchPrevented, 'touch remains usable during a tracked fetch stream');
   container._scrollTop = 4900;
   fire('scroll', { target: container });
   assert.strictEqual(container.scrollTop, 3100, 'touch scroll retains the locked position');
@@ -164,7 +164,9 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
     cancelable: true,
     preventDefault() { wheelPrevented = true; }
   });
-  assert(wheelPrevented, 'wheel scrolling is prevented during a tracked fetch stream');
+  assert(!wheelPrevented, 'wheel events are not canceled during a tracked fetch stream');
+  container._scrollTop = 4900;
+  fire('scroll', { target: container });
   assert.strictEqual(container.scrollTop, 3100, 'wheel input does not release the lock');
 
   let keyPrevented = false;
@@ -175,11 +177,14 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
     composedPath: () => [nestedScroller, document],
     preventDefault() { keyPrevented = true; }
   });
-  assert(keyPrevented, 'keyboard scrolling is prevented during a tracked fetch stream');
+  assert(!keyPrevented, 'keyboard interaction is not canceled during generation');
+  container._scrollTop = 4900;
+  fire('scroll', { target: container });
   assert.strictEqual(container.scrollTop, 3100, 'keyboard input does not release the lock');
 
   finishFetchStream({ done: true });
   await new Promise(resolve => setImmediate(resolve));
+  generating = true; // A stale site indicator must not keep the lock after the stream ends.
   fire('touchmove', { cancelable: true, preventDefault() {} });
   container.scrollTop = 2000;
   assert.strictEqual(container.scrollTop, 2000, 'manual scrolling releases lock when fetch ends');

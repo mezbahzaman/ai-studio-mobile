@@ -105,6 +105,7 @@ internal object PageScripts {
           var positions = new Map();
           var observedRoots = new WeakSet();
           var activeGenerationRequests = 0;
+          var generationRequestSeen = false;
           var observer = new MutationObserver(onMutations);
 
           function remember(el) {
@@ -173,6 +174,7 @@ internal object PageScripts {
           function freeze() {
             positions.clear();
             frozen = true;
+            generationRequestSeen = false;
             scan(document.documentElement);
             restore();
           }
@@ -188,6 +190,7 @@ internal object PageScripts {
 
           function isGenerating() {
             if (activeGenerationRequests > 0) return true;
+            if (generationRequestSeen) return false;
             var buttons = document.querySelectorAll('button, [role="button"]');
             for (var i = 0; i < buttons.length; i++) {
               var label = (
@@ -202,6 +205,7 @@ internal object PageScripts {
           function startGenerationRequest() {
             activeGenerationRequests++;
             freezeIfNeeded();
+            generationRequestSeen = true;
           }
 
           function finishGenerationRequest() {
@@ -228,10 +232,9 @@ internal object PageScripts {
             }
           }
 
-          function onManualScroll(event) {
+          function onManualScroll() {
             if (!frozen) return;
             if (isGenerating()) {
-              if (event.cancelable) event.preventDefault();
               restore();
               return;
             }
@@ -376,13 +379,12 @@ internal object PageScripts {
 
           document.addEventListener('scroll', restore, true);
           ['touchmove', 'wheel'].forEach(function (type) {
-            document.addEventListener(type, onManualScroll, { passive: false, capture: true });
+            document.addEventListener(type, onManualScroll, { passive: true, capture: true });
           });
           document.addEventListener('keydown', function (event) {
             if (['PageDown', 'PageUp', 'End', 'Home', 'ArrowDown', 'ArrowUp', ' '].indexOf(event.key) < 0) return;
             if (isPromptEditor(event)) return;
             if (frozen && isGenerating()) {
-              if (event.cancelable) event.preventDefault();
               restore();
               return;
             }
