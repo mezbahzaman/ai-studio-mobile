@@ -18,6 +18,7 @@ assert(activity.includes('PageScripts.SCROLL_ANCHOR'),
 
 const listeners = {};
 let mutationCallback;
+let generating = false;
 const documentElement = {
   nodeType: 1,
   querySelectorAll: () => [container, nestedScroller, promptEditor, sendButton]
@@ -61,6 +62,7 @@ const container = makeElement('div', {}, 2400);
 const nestedScroller = makeElement('section', {}, 35);
 const promptEditor = makeElement('textarea', {}, 0);
 const sendButton = makeElement('button', { 'aria-label': 'Run' }, 0);
+const stopButton = makeElement('button', { 'aria-label': 'Stop' }, 0);
 
 class XMLHttpRequest {
   open() {}
@@ -76,6 +78,10 @@ const document = {
   documentElement,
   scrollingElement: container,
   body: {},
+  querySelectorAll(selector) {
+    return selector === 'button, [role="button"]' && generating ? [stopButton] : [];
+  },
+  querySelector() { return null; },
   addEventListener(type, callback) {
     (listeners[type] = listeners[type] || []).push(callback);
   }
@@ -131,7 +137,41 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
   container.scrollTop = 4990;
   assert.strictEqual(container.scrollTop, 3100, 'generation request is a fallback lock trigger');
 
-  fire('touchmove', {});
+  generating = true;
+  let touchPrevented = false;
+  fire('touchmove', {
+    cancelable: true,
+    preventDefault() { touchPrevented = true; }
+  });
+  assert(touchPrevented, 'touch scrolling is prevented while generation is active');
+  container._scrollTop = 4900;
+  fire('scroll', { target: container });
+  assert.strictEqual(container.scrollTop, 3100, 'touch scroll retains the locked position');
+
+  let wheelPrevented = false;
+  fire('wheel', {
+    cancelable: true,
+    preventDefault() { wheelPrevented = true; }
+  });
+  assert(wheelPrevented, 'wheel scrolling is prevented while generation is active');
+  assert.strictEqual(container.scrollTop, 3100, 'wheel input does not release the lock');
+
+  let keyPrevented = false;
+  fire('keydown', {
+    key: 'PageDown',
+    cancelable: true,
+    target: nestedScroller,
+    composedPath: () => [nestedScroller, document],
+    preventDefault() { keyPrevented = true; }
+  });
+  assert(keyPrevented, 'keyboard scrolling is prevented while generation is active');
+  assert.strictEqual(container.scrollTop, 3100, 'keyboard input does not release the lock');
+
+  generating = false;
+  fire('touchmove', { cancelable: true, preventDefault() {} });
+  container.scrollTop = 2000;
+  assert.strictEqual(container.scrollTop, 2000, 'manual scrolling releases lock after generation');
+
   container.scrollTop = 1200;
   fire('keydown', {
     key: 'Enter',
