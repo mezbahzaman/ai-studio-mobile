@@ -1563,6 +1563,8 @@ class MainActivity : AppCompatActivity() {
     private fun recoverFromRendererCrash() {
         val urlToRestore = webView.url?.takeIf { it.isNotBlank() } ?: currentUrl
         cancelPendingWebViewRequests(webView)
+        sessionKeepAwake = false
+        applyKeepAwake()
         try {
             webContainer.removeView(webView)
             webView.destroy()
@@ -1588,6 +1590,9 @@ class MainActivity : AppCompatActivity() {
     private fun clearSession() {
         if (!::webView.isInitialized) return
         dismissPopup()
+        cancelPendingWebViewRequests(webView)
+        sessionKeepAwake = false
+        applyKeepAwake()
         webView.stopLoading()
         CookieManager.getInstance().removeAllCookies {
             webWorker.execute {
