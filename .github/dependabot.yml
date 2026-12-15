@@ -1,10 +1,19 @@
 version: 2
 updates:
-  - package-ecosystem: github-actions
-    directory: /
+  - package-ecosystem: "github-actions"
+    directory: "/"
     schedule:
-      interval: monthly
-  - package-ecosystem: gradle
-    directory: /
+      interval: "monthly"
+  - package-ecosystem: "gradle"
+    directory: "/"
     schedule:
-      interval: monthly
+      interval: "monthly"
+    ignore:
+      # Major toolchain upgrades (AGP 9, Kotlin 2.5, Gradle 9) are done
+      # deliberately as one tested change, not as separate Dependabot PRs.
+      - dependency-name: "com.android.application"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "org.jetbrains.kotlin.android"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "gradle-wrapper"
+        update-types: ["version-update:semver-major"]
