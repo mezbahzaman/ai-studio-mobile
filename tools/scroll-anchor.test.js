@@ -21,6 +21,7 @@ let mutationCallback;
 let generating = false;
 let now = 1000;
 let nextTimerId = 0;
+let fullPageScans = 0;
 const timers = new Map();
 function fakeSetTimeout(callback) {
   const timerId = ++nextTimerId;
@@ -79,6 +80,7 @@ const sendButton = makeElement('button', { 'aria-label': 'Run' }, 0);
 const stopButton = makeElement('button', { 'aria-label': 'Stop' }, 0);
 const shadowRoot = {
   querySelectorAll(selector) {
+    if (selector === '*') fullPageScans++;
     if (selector === 'button, [role="button"]' && generating) return [stopButton];
     return [];
   },
@@ -108,7 +110,13 @@ const document = {
   documentElement,
   scrollingElement: container,
   body: {},
-  querySelectorAll() { return []; },
+  querySelectorAll(selector) {
+    if (selector === '*') {
+      fullPageScans++;
+      return [shadowHost];
+    }
+    return [];
+  },
   querySelector() { return null; },
   addEventListener(type, callback) {
     (listeners[type] = listeners[type] || []).push(callback);
@@ -241,6 +249,15 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
   generating = true; // Stop control can remain visible briefly after the stream ends.
   finishFetchStream({ done: true });
   await new Promise(resolve => setImmediate(resolve));
+  now += 401;
+  const scansBeforeInputBurst = fullPageScans;
+  for (let index = 0; index < 20; index++) {
+    fire('wheel', { cancelable: true, preventDefault() {} });
+  }
+  assert(
+    fullPageScans - scansBeforeInputBurst <= 2,
+    'generation indicator DOM scan is cached across a burst of input events'
+  );
   fire('touchmove', { cancelable: true, preventDefault() {} });
   container._scrollTop = 2200;
   fire('scroll', { target: container });

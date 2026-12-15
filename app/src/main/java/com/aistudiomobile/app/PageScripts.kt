@@ -110,6 +110,8 @@ internal object PageScripts {
           var generationRequestStartedAt = 0;
           var trackedGenerationRequest = false;
           var generationRequestCompletedAt = 0;
+          var generatingIndicatorCache = false;
+          var generatingIndicatorCheckedAt = 0;
           var observer = new MutationObserver(onMutations);
 
           function remember(el) {
@@ -251,11 +253,20 @@ internal object PageScripts {
             return false;
           }
 
+          function hasGeneratingIndicatorCached() {
+            var now = Date.now();
+            if (now - generatingIndicatorCheckedAt >= 250) {
+              generatingIndicatorCache = hasGeneratingIndicator();
+              generatingIndicatorCheckedAt = now;
+            }
+            return generatingIndicatorCache;
+          }
+
           function isGenerating() {
             if (activeGenerationRequests > 0 &&
                 Date.now() - generationRequestStartedAt < 10000) return true;
             if (activeGenerationRequests > 0) {
-              if (hasGeneratingIndicator()) return true;
+              if (hasGeneratingIndicatorCached()) return true;
               activeGenerationRequests = 0;
               generationRequestStartedAt = 0;
               generationRequestCompletedAt = Date.now();
@@ -264,7 +275,7 @@ internal object PageScripts {
             if (trackedGenerationRequest) {
               return Date.now() - generationRequestCompletedAt < 400;
             }
-            return hasGeneratingIndicator();
+            return hasGeneratingIndicatorCached();
           }
 
           function startGenerationRequest() {
@@ -273,6 +284,7 @@ internal object PageScripts {
             freezeIfNeeded();
             trackedGenerationRequest = true;
             generationRequestCompletedAt = 0;
+            generatingIndicatorCheckedAt = 0;
           }
 
           function finishGenerationRequest() {
@@ -280,6 +292,7 @@ internal object PageScripts {
             if (activeGenerationRequests === 0) {
               generationRequestStartedAt = 0;
               generationRequestCompletedAt = Date.now();
+              generatingIndicatorCheckedAt = 0;
             }
           }
 

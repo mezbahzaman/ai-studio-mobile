@@ -3,6 +3,8 @@ package com.aistudiomobile.app
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertArrayEquals
+import java.io.ByteArrayOutputStream
 import org.junit.Test
 
 class AppLogicTest {
@@ -22,11 +24,24 @@ class AppLogicTest {
     }
 
     @Test
-    fun mediaPermissionOnlyForAiStudio() {
-        assertTrue(AppLogic.isMediaPermissionHost("aistudio.google.com"))
-        assertFalse(AppLogic.isMediaPermissionHost("accounts.google.com"))
-        assertFalse(AppLogic.isMediaPermissionHost("drive.google.com"))
-        assertFalse(AppLogic.isMediaPermissionHost(null))
+    fun internalLinksRequireHttpsAndAnAllowedHost() {
+        assertTrue(AppLogic.isSecureInternalUrl("https", "aistudio.google.com"))
+        assertTrue(AppLogic.isSecureInternalUrl("HTTPS", "accounts.google.com"))
+        assertTrue(AppLogic.isSecureInternalUrl("https", "aistudio.google.com", 443))
+        assertFalse(AppLogic.isSecureInternalUrl("http", "aistudio.google.com"))
+        assertFalse(AppLogic.isSecureInternalUrl("javascript", "aistudio.google.com"))
+        assertFalse(AppLogic.isSecureInternalUrl("https", "aistudio.google.com", 8443))
+        assertFalse(AppLogic.isSecureInternalUrl("https", "evil.googleusercontent.com"))
+    }
+
+    @Test
+    fun mediaPermissionRequiresExactSecureAiStudioOrigin() {
+        assertTrue(AppLogic.isMediaPermissionOrigin("https", "aistudio.google.com"))
+        assertFalse(AppLogic.isMediaPermissionOrigin("http", "aistudio.google.com"))
+        assertFalse(AppLogic.isMediaPermissionOrigin("https", "aistudio.google.com", 8443))
+        assertFalse(AppLogic.isMediaPermissionOrigin("https", "accounts.google.com"))
+        assertFalse(AppLogic.isMediaPermissionOrigin("https", "drive.google.com"))
+        assertFalse(AppLogic.isMediaPermissionOrigin("https", null))
     }
 
     @Test
@@ -72,5 +87,26 @@ class AppLogicTest {
         assertTrue(AppLogic.acceptWants(listOf("*/*"), "video"))
         assertTrue(AppLogic.acceptWants(listOf("image/png"), "image"))
         assertFalse(AppLogic.acceptWants(listOf("image/png"), "video"))
+    }
+
+    @Test
+    fun dataUrlPayloadPreservesPercentEncodedBinaryBytes() {
+        val output = ByteArrayOutputStream()
+        val url = "data:application/octet-stream,A%00%FF"
+        DataUrlDecoder.copyPayload(url, url.indexOf(',') + 1, false, output)
+        assertArrayEquals(byteArrayOf(0x41, 0x00, 0xFF.toByte()), output.toByteArray())
+    }
+
+    @Test
+    fun dataUrlPayloadStreamsBase64AndPreservesPlus() {
+        val binary = ByteArrayOutputStream()
+        val encoded = "data:text/plain;base64,SGVsbG8gV29ybGQ%3D"
+        DataUrlDecoder.copyPayload(encoded, encoded.indexOf(',') + 1, true, binary)
+        assertEquals("Hello World", binary.toString(Charsets.UTF_8.name()))
+
+        val text = ByteArrayOutputStream()
+        val plain = "data:text/plain,plus+sign%20space"
+        DataUrlDecoder.copyPayload(plain, plain.indexOf(',') + 1, false, text)
+        assertEquals("plus+sign space", text.toString(Charsets.UTF_8.name()))
     }
 }

@@ -11,6 +11,7 @@ import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -96,6 +97,7 @@ class MainActivity : AppCompatActivity() {
         const val ACTION_CLEAR_SESSION = "com.aistudiomobile.app.CLEAR_SESSION"
         const val SESSION_RECOVERY_MIN_INTERVAL_MS = 180_000L
         const val MAX_BLOB_BYTES = 256L * 1024 * 1024
+        const val MAX_BLOB_CHUNK_BASE64_CHARS = 64 * 1024
         const val MAX_DATA_URL_CHARS = 96 * 1024 * 1024
         const val CAPTURE_MAX_AGE_MS = 24L * 60 * 60 * 1000
 
@@ -247,7 +249,6 @@ class MainActivity : AppCompatActivity() {
         // Older builds stored WebView history directly in the Activity bundle.
         pendingWebState = savedInstanceState?.getBundle(WEB_STATE) ?: savedInstanceState
         handleLaunchIntent(intent, coldStart = true)
-        startWebEngine()
         splashScreen.setKeepOnScreenCondition {
             !launchContentReady && SystemClock.uptimeMillis() < splashDeadline
         }
@@ -282,12 +283,20 @@ class MainActivity : AppCompatActivity() {
 
         setupBackHandler()
         cleanupOldCaptures()
+        startWebEngine()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleLaunchIntent(intent, coldStart = false)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val textZoom = (newConfig.fontScale * 100).toInt().coerceIn(85, 130)
+        if (::webView.isInitialized) webView.settings.textZoom = textZoom
+        popupWebView?.settings?.textZoom = textZoom
     }
 
     private fun handleLaunchIntent(intent: Intent?, coldStart: Boolean) {
@@ -303,7 +312,8 @@ class MainActivity : AppCompatActivity() {
             }
             intent.action == Intent.ACTION_VIEW -> {
                 val url = intent.data?.toString() ?: return
-                if (AppLogic.isInternalHost(Uri.parse(url).host)) {
+                val uri = Uri.parse(url)
+                if (AppLogic.isSecureInternalUrl(uri.scheme, uri.host, uri.port)) {
                     if (coldStart || !::webView.isInitialized) {
                         pendingIntentUrl = url
                         pendingWebState = null
@@ -425,7 +435,13 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (!progress.isIndeterminate) progress.progress = 0
                 progress.isVisible = true
-                if (!AppLogic.isMediaPermissionHost(url?.let { Uri.parse(it).host })) {
+                val pageUri = url?.let { Uri.parse(it) }
+                if (!AppLogic.isMediaPermissionOrigin(
+                        pageUri?.scheme,
+                        pageUri?.host,
+                        pageUri?.port ?: -1
+                    )
+                ) {
                     sessionKeepAwake = false
                     applyKeepAwake()
                 }
@@ -531,8 +547,7 @@ class MainActivity : AppCompatActivity() {
         settings.displayZoomControls = false
         settings.defaultTextEncodingName = "UTF-8"
         // Respect the system font-size setting instead of pinning 100%.
-        val fontScale = resources.configuration.fontScale
-        settings.textZoom = (fontScale * 100).toInt().coerceIn(85, 130)
+        settings.textZoom = (resources.configuration.fontScale * 100).toInt().coerceIn(85, 130)
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = false
         settings.userAgentString = mobileUserAgent
@@ -582,7 +597,13 @@ class MainActivity : AppCompatActivity() {
                 setOf(AI_STUDIO_ORIGIN)
             ) { _, message, sourceOrigin, isMainFrame, _ ->
                 if (!isMainFrame) return@addWebMessageListener
-                if (sourceOrigin.host != "aistudio.google.com") return@addWebMessageListener
+                if (!AppLogic.isSecureInternalUrl(
+                        sourceOrigin.scheme,
+                        sourceOrigin.host,
+                        sourceOrigin.port
+                    ) ||
+                    sourceOrigin.host != "aistudio.google.com"
+                ) return@addWebMessageListener
                 val data = message.data ?: return@addWebMessageListener
                 handleBridgeMessage(data)
             }
@@ -732,7 +753,7 @@ class MainActivity : AppCompatActivity() {
     private fun handleUrl(owner: WebView, uri: Uri): Boolean {
         return when (uri.scheme?.lowercase()) {
             "https" -> {
-                if (AppLogic.isInternalHost(uri.host)) {
+                if (AppLogic.isSecureInternalUrl(uri.scheme, uri.host, uri.port)) {
                     false
                 } else {
                     openExternal(uri)
@@ -740,9 +761,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             "http" -> {
-                if (AppLogic.isInternalHost(uri.host)) {
+                if (AppLogic.isInternalHost(uri.host) && (uri.port == -1 || uri.port == 80)) {
                     // Never load a signed-in host over cleartext; upgrade it.
-                    owner.loadUrl(uri.buildUpon().scheme("https").build().toString())
+                    owner.loadUrl(
+                        uri.buildUpon()
+                            .scheme("https")
+                            .apply { if (uri.port == 80) port(-1) }
+                            .build()
+                            .toString()
+                    )
                 } else {
                     openExternal(uri)
                 }
@@ -936,20 +963,7 @@ class MainActivity : AppCompatActivity() {
         popupWebView = null
         popupProgress = null
         dialog.setOnDismissListener(null)
-        // Only cancel callbacks the popup itself owns; a main-page file
-        // chooser or permission request must survive the popup closing.
-        if (fileChooserOwner === popup) {
-            fileChooserCallback?.onReceiveValue(null)
-            fileChooserCallback = null
-            fileChooserOwner = null
-            pendingCaptures.forEach { it.second.delete() }
-            pendingCaptures.clear()
-        }
-        if (pendingPermissionOwner === popup) {
-            pendingPermissionRequest?.deny()
-            pendingPermissionRequest = null
-            pendingPermissionOwner = null
-        }
+        popup?.let(::cancelPendingWebViewRequests)
         try {
             dialog.dismiss()
         } catch (t: Throwable) {
@@ -967,11 +981,27 @@ class MainActivity : AppCompatActivity() {
         isDismissingPopup = false
     }
 
+    private fun cancelPendingWebViewRequests(owner: WebView) {
+        if (fileChooserOwner === owner) {
+            fileChooserCallback?.onReceiveValue(null)
+            fileChooserCallback = null
+            fileChooserOwner = null
+            pendingCaptures.forEach { it.second.delete() }
+            pendingCaptures.clear()
+        }
+        if (pendingPermissionOwner === owner) {
+            pendingPermissionRequest?.deny()
+            pendingPermissionRequest = null
+            pendingPermissionOwner = null
+        }
+    }
+
     private fun handleWebPermissionRequest(owner: WebView, request: PermissionRequest) {
         // Mic/camera are only ever granted to AI Studio itself, never to
         // whatever origin happens to ask inside the shell.
-        if (!AppLogic.isMediaPermissionHost(request.origin?.host)) {
-            Log.w(TAG, "Denied media permission for origin ${request.origin?.host}")
+        val origin = request.origin
+        if (!AppLogic.isMediaPermissionOrigin(origin?.scheme, origin?.host, origin?.port ?: -1)) {
+            Log.w(TAG, "Denied media permission for origin ${origin?.host}")
             request.deny()
             return
         }
@@ -1242,6 +1272,11 @@ class MainActivity : AppCompatActivity() {
         val id = json.optString("id")
         val data = json.optString("data")
         if (id.isBlank() || data.isEmpty()) return
+        if (data.length > MAX_BLOB_CHUNK_BASE64_CHARS) {
+            cancelBlobExport(id)
+            toastOnUi(R.string.download_too_large)
+            return
+        }
         ioExecutor.execute {
             val export = synchronized(blobExports) { blobExports[id] } ?: return@execute
             try {
@@ -1306,28 +1341,15 @@ class MainActivity : AppCompatActivity() {
                 val commaIndex = url.indexOf(',')
                 if (commaIndex < 0) throw IllegalArgumentException("Malformed data URL")
                 val meta = url.substring(5, commaIndex)
-                val isBase64 = meta.contains("base64", ignoreCase = true)
+                val isBase64 = meta.split(';').any { it.equals("base64", ignoreCase = true) }
                 val mime = meta.substringBefore(';').ifBlank {
                     mimeHint?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
                 }
-                val payload = url.substring(commaIndex + 1)
                 val directory = File(cacheDir, "downloads")
                 if (!directory.exists()) directory.mkdirs()
                 temp = File.createTempFile("data_", ".part", directory)
                 FileOutputStream(temp).use { stream ->
-                    if (isBase64) {
-                        // Decode in 4-char aligned slices instead of one
-                        // whole-file byte array.
-                        val clean = Uri.decode(payload).replace("\\s".toRegex(), "")
-                        var offset = 0
-                        while (offset < clean.length) {
-                            val end = minOf(offset + 4 * 16384, clean.length)
-                            stream.write(Base64.decode(clean.substring(offset, end), Base64.DEFAULT))
-                            offset = end
-                        }
-                    } else {
-                        stream.write(Uri.decode(payload).toByteArray(Charsets.UTF_8))
-                    }
+                    DataUrlDecoder.copyPayload(url, commaIndex + 1, isBase64, stream)
                 }
                 val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
                 val name = if (contentDisposition != null) {
@@ -1370,8 +1392,15 @@ class MainActivity : AppCompatActivity() {
                 setAllowedOverMetered(true)
                 setAllowedOverRoaming(true)
                 // Session cookies only ever go to an internal host.
+                val downloadUri = Uri.parse(url)
                 val cookie = CookieManager.getInstance().getCookie(url)
-                if (!cookie.isNullOrBlank() && AppLogic.isInternalHost(Uri.parse(url).host)) {
+                if (!cookie.isNullOrBlank() &&
+                    AppLogic.isSecureInternalUrl(
+                        downloadUri.scheme,
+                        downloadUri.host,
+                        downloadUri.port
+                    )
+                ) {
                     addRequestHeader("Cookie", cookie)
                 }
                 addRequestHeader("User-Agent", userAgent ?: mobileUserAgent)
@@ -1533,6 +1562,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun recoverFromRendererCrash() {
         val urlToRestore = webView.url?.takeIf { it.isNotBlank() } ?: currentUrl
+        cancelPendingWebViewRequests(webView)
         try {
             webContainer.removeView(webView)
             webView.destroy()
@@ -1558,8 +1588,18 @@ class MainActivity : AppCompatActivity() {
     private fun clearSession() {
         if (!::webView.isInitialized) return
         dismissPopup()
+        webView.stopLoading()
         CookieManager.getInstance().removeAllCookies {
-            webWorker.execute { flushCookies() }
+            webWorker.execute {
+                flushCookies()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || !::webView.isInitialized) {
+                        return@runOnUiThread
+                    }
+                    webView.loadUrl(HOME_URL)
+                    toast(R.string.session_cleared)
+                }
+            }
         }
         WebStorage.getInstance().deleteAllData()
         webView.clearCache(true)
@@ -1568,8 +1608,6 @@ class MainActivity : AppCompatActivity() {
         regionBlocked = false
         currentUrl = HOME_URL
         hideOffline()
-        webView.loadUrl(HOME_URL)
-        toast(R.string.session_cleared)
     }
 
     private fun showOffline(@StringRes title: Int, @StringRes message: Int) {

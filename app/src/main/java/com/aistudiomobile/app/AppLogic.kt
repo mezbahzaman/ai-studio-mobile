@@ -32,10 +32,15 @@ internal object AppLogic {
         return INTERNAL_HOSTS.contains(host.lowercase().trimEnd('.'))
     }
 
-    fun isMediaPermissionHost(host: String?): Boolean {
-        if (host.isNullOrBlank()) return false
-        return MEDIA_PERMISSION_HOSTS.contains(host.lowercase().trimEnd('.'))
-    }
+    fun isSecureInternalUrl(scheme: String?, host: String?, port: Int = -1): Boolean =
+        scheme.equals("https", ignoreCase = true) &&
+            (port == -1 || port == 443) &&
+            isInternalHost(host)
+
+    fun isMediaPermissionOrigin(scheme: String?, host: String?, port: Int = -1): Boolean =
+        isSecureInternalUrl(scheme, host, port) &&
+            !host.isNullOrBlank() &&
+            MEDIA_PERMISSION_HOSTS.contains(host.lowercase().trimEnd('.'))
 
     private val ILLEGAL_FILENAME_CHARS = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F\\u007F]")
 
