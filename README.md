@@ -81,7 +81,7 @@ CI runs these on every push and pull request. Pushing a version bump to `main` (
 - Kotlin, single-activity architecture
 - AndroidX (Core, AppCompat, Activity, Lifecycle, Browser, WebKit) and Material 3
 - Android WebView with document-start script injection for session recovery
-- Gradle 8.14.3, Android Gradle Plugin 8.13.2, compile/target SDK 36, min SDK 26
+- Gradle 8.14.9, Android Gradle Plugin 8.13.2, compile/target SDK 36, min SDK 26
 
 ## Project structure
 
