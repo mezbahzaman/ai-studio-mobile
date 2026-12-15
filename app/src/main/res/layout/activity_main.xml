@@ -29,40 +29,5 @@
         android:layout_height="match_parent"
         android:layout="@layout/view_offline" />
 
-    <LinearLayout
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="end|bottom"
-        android:layout_marginEnd="12dp"
-        android:layout_marginBottom="104dp"
-        android:orientation="vertical">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/jumpStart"
-            style="@style/Widget.Material3.Button.ElevatedButton"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:contentDescription="@string/jump_reply_start"
-            android:minWidth="44dp"
-            android:minHeight="44dp"
-            android:padding="0dp"
-            android:text="↑"
-            android:textSize="18sp"
-            app:cornerRadius="22dp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/jumpEnd"
-            style="@style/Widget.Material3.Button.ElevatedButton"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_marginTop="8dp"
-            android:contentDescription="@string/jump_reply_end"
-            android:minWidth="44dp"
-            android:minHeight="44dp"
-            android:padding="0dp"
-            android:text="↓"
-            android:textSize="18sp"
-            app:cornerRadius="22dp" />
-    </LinearLayout>
 
 </FrameLayout>

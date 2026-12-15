@@ -1,77 +1,54 @@
-<p align="center">
-  <img src="assets/hero.webp" alt="AI Studio Mobile" width="220" />
-</p>
+# AI Studio Mobile
 
-<h1 align="center">AI Studio Mobile</h1>
+A lightweight Android client for [Google AI Studio](https://aistudio.google.com).
 
-<p align="center">
-  A minimal, native-feeling Android wrapper for <a href="https://aistudio.google.com">Google AI Studio</a>.
-</p>
+AI Studio Mobile wraps the official AI Studio web app in a native Android shell, so you can use it like an app instead of a browser tab: it stays signed in, opens AI Studio links directly, handles file uploads and downloads, and recovers gracefully from network and session errors. It adds no interface of its own on top of AI Studio — what you see is the real product, full screen.
 
-<p align="center">
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white" />
-  <img alt="Min SDK" src="https://img.shields.io/badge/minSdk-26-blue" />
-  <img alt="Target SDK" src="https://img.shields.io/badge/targetSdk-36-blue" />
-  <img alt="Language" src="https://img.shields.io/badge/language-Kotlin-7F52FF?logo=kotlin&logoColor=white" />
-  <img alt="License" src="https://img.shields.io/badge/license-MIT-green" />
-</p>
+> **Unofficial project.** AI Studio Mobile is not affiliated with, endorsed by, or sponsored by Google. Google AI Studio is a trademark of Google LLC. Availability of AI Studio depends on your Google account and region.
 
----
+## Download
 
-## ✨ Overview
+Get the latest APK from the [Releases page](https://github.com/mezbahzaman/ai-studio-mobile/releases).
 
-**AI Studio Mobile** brings Google AI Studio to Android as a lightweight WebView app — no extra chrome, no floating controls, just the full AI Studio experience in a clean native shell.
+- Requires Android 8.0 (API 26) or newer.
+- Install the APK directly; no account is needed beyond your Google sign-in inside the app.
+- Updates install over previous versions. Every release is signed with the same key and includes a SHA-256 checksum file you can verify against.
 
-## 🚀 Features
+## Features
 
-- 🔐 **Google sign-in support** — compatible WebView setup with cookie/session handling
-- 🧭 **Native back navigation** — Android gesture/back behavior with WebView history
-- 🪟 **Popup & OAuth handling** — supports `window.open` flows in an in-app dialog
-- 🌐 **External links** — opens outside links via Chrome Custom Tabs
-- 🎙️ **Mic & camera permissions** — handles web permission requests for media features
-- 📎 **File uploads** — file picker with camera capture support
-- ⬇️ **Downloads** — handles `https`, `blob:`, and `data:` downloads (chunked, size-capped)
-- 🔒 **Origin-locked bridge** — native code is only reachable from `https://aistudio.google.com`; mic/camera are only ever granted to that origin
-- 🚪 **Sign out** — long-press the app icon → *Sign out* clears the session and cookies
-- ⌨️ **Edge-to-edge layout** — proper status/navigation bar and IME inset handling
-- 📶 **Offline/error screen** — simple retry UI when the page can’t load
-- 🛡️ **Session recovery** — auto-recovers from stale AI Studio session-token 403 errors
-- 🔄 **Renderer recovery** — restores the WebView if the renderer crashes
-- 🌙 **Dark, minimal UI** — clean look with a lightweight loading indicator
+- **Persistent Google sign-in** — session cookies are kept between launches, with popup/OAuth flows handled in-app.
+- **Native navigation** — Android back gesture and button follow WebView history; external links open in Chrome Custom Tabs.
+- **File uploads** — attach files from storage or capture photos and video with the camera.
+- **Downloads** — `https:`, `blob:`, and `data:` downloads are saved to `Downloads/AI Studio`, streamed in chunks with a size cap so large exports cannot exhaust memory. Non-ASCII filenames are preserved.
+- **Microphone and camera** — web permission requests are honoured for AI Studio's voice and Live features, and only ever for the `aistudio.google.com` origin.
+- **Session recovery** — if AI Studio's cached session token goes stale (the "Permission denied / Failed to generate content" error), the app reloads once automatically instead of leaving every prompt broken.
+- **Error handling** — offline and crash screens with retry, region-block detection, and automatic recovery if the WebView renderer is killed.
+- **Sign out** — long-press the app icon and choose *Sign out* to clear the session and cookies.
+- **Edge-to-edge dark UI** — proper status/navigation bar and keyboard inset handling, system font-size respected, pinch zoom supported.
 
-## 📱 Screenshots
+## Privacy and security
 
-<p align="center">
-  <img src="assets/hero.webp" alt="AI Studio Mobile hero" width="280" />
-</p>
+- The app contains no analytics, advertising, or tracking of any kind.
+- Your Google session lives only in the app's private WebView storage. App data is excluded from cloud backup and device-to-device transfer.
+- Native code is reachable from web content only through an origin-locked bridge that accepts messages solely from `https://aistudio.google.com` in the main frame.
+- Navigation is restricted to an exact allowlist of Google hosts over HTTPS; everything else opens in the browser. Mixed content, file access, and geolocation are disabled, and SSL errors are never bypassed.
+- Permissions requested: Internet, network state, microphone, and camera (the last two only when you use features that need them), plus legacy storage access on Android 9 and older for saving downloads.
 
-## 🛠️ Tech Stack
+## Building from source
 
-- **Language:** Kotlin
-- **Build:** Gradle (Kotlin DSL)
-- **UI:** AndroidX, Material 3, SplashScreen
-- **Web:** Android WebView / AndroidX WebKit
-- **Min SDK:** 26
-- **Target / Compile SDK:** 36
-
-## 📦 Build
-
-### Requirements
-
-- Android SDK 36
-- JDK 17
-- Gradle wrapper included (8.14.3) — no separate Gradle install needed
-
-### Build release APK
+Requirements: JDK 17 and the Android SDK (platform 36). The Gradle wrapper is included.
 
 ```bash
-ANDROID_HOME=/path/to/android-sdk ./gradlew :app:assembleRelease
+git clone https://github.com/mezbahzaman/ai-studio-mobile.git
+cd ai-studio-mobile
+./gradlew assembleDebug
 ```
 
-### Release signing
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-Release builds are signed with your own keystore when one is configured,
-either through a gitignored `keystore.properties` file in the project root:
+### Release builds and signing
+
+Release signing uses your own keystore, which is never committed to the repository. Configure it either with a gitignored `keystore.properties` file in the project root:
 
 ```properties
 storeFile=/path/to/release.keystore
@@ -80,41 +57,44 @@ keyAlias=...
 keyPassword=...
 ```
 
-or through the `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and
-`KEY_PASSWORD` environment variables (for CI). Without a configured
-keystore the release build falls back to the debug key and Gradle warns
-not to publish that APK. Keystores and `keystore.properties` are
-gitignored — never commit them, and keep a backup: Android only accepts
-updates signed with the same key.
-
-### Tests
+or with the `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` environment variables (this is how CI signs official releases, from repository secrets). Without a configured keystore, release builds fall back to the debug key and Gradle warns not to publish the result — Android only accepts updates signed with the same key as the installed app, so keep a backup of your keystore.
 
 ```bash
-./gradlew testDebugUnitTest lintDebug
+./gradlew assembleRelease
+```
+
+### Tests and lint
+
+```bash
+./gradlew testDebugUnitTest lintDebug lintRelease
 node tools/scroll-anchor.test.js
 ```
 
-The APK will be generated at:
+CI runs these on every push and pull request. Pushing a version bump to `main` (or running the Release workflow manually) builds, lints, signature-verifies, and publishes a signed APK with its SHA-256 checksum as a GitHub Release.
+
+## Tech stack
+
+- Kotlin, single-activity architecture
+- AndroidX (Core, AppCompat, Activity, Lifecycle, Browser, WebKit) and Material 3
+- Android WebView with document-start script injection for session recovery
+- Gradle 8.14.3, Android Gradle Plugin 8.13.2, compile/target SDK 36, min SDK 26
+
+## Project structure
 
 ```text
-app/build/outputs/apk/release/app-release.apk
+app/src/main/java/com/aistudiomobile/app/
+  MainActivity.kt   WebView shell, navigation, downloads, permissions, recovery
+  AppLogic.kt       Pure helpers (host allowlist, filenames, accept types)
+  PageScripts.kt    Scripts injected into aistudio.google.com only
+app/src/main/res/   Layouts, themes, strings, backup and shortcut rules
+app/src/test/       Unit tests
+.github/workflows/  CI build and signed release workflows
 ```
 
-## 📁 Project Structure
+## Contributing
 
-```text
-app/
-├── src/main/java/com/aistudiomobile/app/   # MainActivity, AppLogic (pure helpers), PageScripts (injected JS)
-├── src/main/res/                            # Layouts, drawables, themes, strings
-└── src/main/AndroidManifest.xml             # App manifest and permissions
-```
+Issues and pull requests are welcome. Please keep changes focused, run the tests and lint before submitting, and do not commit keystores, `keystore.properties`, or any credentials.
 
-## ⚠️ Notes
+## License
 
-- This is an **unofficial** client and is not affiliated with Google.
-- Google AI Studio availability depends on your account and region.
-- The app uses a WebView-based approach to preserve the official AI Studio web experience.
-
-## 📄 License
-
-This project is available under the [MIT License](LICENSE).
+[MIT](LICENSE)
