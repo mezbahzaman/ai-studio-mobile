@@ -90,8 +90,8 @@ internal object PageScripts {
     """.trimIndent()
 
     /**
-     * Hold every scrollable in AI Studio at the position it had when the
-     * prompt was submitted. This avoids depending on AI Studio's chat markup.
+     * Hold AI Studio's scrollables at the prompt position, or at the latest
+     * position chosen by the user during generation.
      */
     val SCROLL_ANCHOR = """
         (function () {
@@ -102,6 +102,8 @@ internal object PageScripts {
 
           var frozen = false;
           var restoring = false;
+          var manualScrolling = false;
+          var manualScrollTimer = null;
           var positions = new Map();
           var observedRoots = new WeakSet();
           var activeGenerationRequests = 0;
@@ -159,7 +161,20 @@ internal object PageScripts {
                 scan(mutations[i].addedNodes[j]);
               }
             }
-            restore();
+            holdPosition();
+          }
+
+          function capturePositions() {
+            positions.forEach(function (position, el) {
+              if (!el.isConnected) return;
+              position.top = el.scrollTop;
+              position.left = el.scrollLeft;
+            });
+          }
+
+          function holdPosition() {
+            if (manualScrolling) capturePositions();
+            else restore();
           }
 
           function restore() {
@@ -176,6 +191,11 @@ internal object PageScripts {
           function freeze() {
             positions.clear();
             frozen = true;
+            manualScrolling = false;
+            if (manualScrollTimer !== null) {
+              clearTimeout(manualScrollTimer);
+              manualScrollTimer = null;
+            }
             trackedGenerationRequest = false;
             generationRequestCompletedAt = 0;
             scan(document.documentElement);
@@ -188,7 +208,23 @@ internal object PageScripts {
 
           function release() {
             frozen = false;
+            manualScrolling = false;
+            if (manualScrollTimer !== null) {
+              clearTimeout(manualScrollTimer);
+              manualScrollTimer = null;
+            }
             positions.clear();
+          }
+
+          function endManualScroll() {
+            manualScrolling = false;
+            manualScrollTimer = null;
+            restore();
+          }
+
+          function scheduleManualScrollEnd() {
+            if (manualScrollTimer !== null) clearTimeout(manualScrollTimer);
+            manualScrollTimer = setTimeout(endManualScroll, 180);
           }
 
           function hasGeneratingIndicator() {
@@ -270,10 +306,21 @@ internal object PageScripts {
           function onManualScroll() {
             if (!frozen) return;
             if (isGenerating()) {
-              restore();
+              manualScrolling = true;
+              scheduleManualScrollEnd();
               return;
             }
             release();
+          }
+
+          function onScroll() {
+            if (!frozen || restoring) return;
+            if (manualScrolling) {
+              capturePositions();
+              scheduleManualScrollEnd();
+              return;
+            }
+            restore();
           }
 
           function installScrollGuard() {
@@ -412,18 +459,14 @@ internal object PageScripts {
             }
           };
 
-          document.addEventListener('scroll', restore, true);
+          document.addEventListener('scroll', onScroll, true);
           ['touchmove', 'wheel'].forEach(function (type) {
             document.addEventListener(type, onManualScroll, { passive: true, capture: true });
           });
           document.addEventListener('keydown', function (event) {
             if (['PageDown', 'PageUp', 'End', 'Home', 'ArrowDown', 'ArrowUp', ' '].indexOf(event.key) < 0) return;
             if (isPromptEditor(event)) return;
-            if (frozen && isGenerating()) {
-              restore();
-              return;
-            }
-            release();
+            onManualScroll();
           }, true);
 
           watchRoot(document.documentElement);

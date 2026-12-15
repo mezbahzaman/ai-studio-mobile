@@ -20,6 +20,19 @@ const listeners = {};
 let mutationCallback;
 let generating = false;
 let now = 1000;
+let nextTimerId = 0;
+const timers = new Map();
+function fakeSetTimeout(callback) {
+  const timerId = ++nextTimerId;
+  timers.set(timerId, callback);
+  return timerId;
+}
+function fakeClearTimeout(timerId) { timers.delete(timerId); }
+function runPendingTimers() {
+  const callbacks = Array.from(timers.values());
+  timers.clear();
+  callbacks.forEach(callback => callback());
+}
 const documentElement = {
   nodeType: 1,
   querySelectorAll: () => [container, nestedScroller, promptEditor, sendButton, shadowHost]
@@ -126,6 +139,8 @@ vm.runInNewContext(match[1], {
   XMLHttpRequest,
   MutationObserver,
   Date: FakeDate,
+  setTimeout: fakeSetTimeout,
+  clearTimeout: fakeClearTimeout,
   Map,
   WeakSet
 });
@@ -167,9 +182,13 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
     preventDefault() { touchPrevented = true; }
   });
   assert(!touchPrevented, 'touch remains usable during a tracked fetch stream');
+  container._scrollTop = 4700;
+  fire('scroll', { target: container });
+  assert.strictEqual(container.scrollTop, 4700, 'touch scroll updates the pinned position');
+  runPendingTimers();
   container._scrollTop = 4900;
   fire('scroll', { target: container });
-  assert.strictEqual(container.scrollTop, 3100, 'touch scroll retains the locked position');
+  assert.strictEqual(container.scrollTop, 4700, 'auto-scroll holds at the user-selected position');
 
   let wheelPrevented = false;
   fire('wheel', {
@@ -177,9 +196,10 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
     preventDefault() { wheelPrevented = true; }
   });
   assert(!wheelPrevented, 'wheel events are not canceled during a tracked fetch stream');
-  container._scrollTop = 4900;
+  container._scrollTop = 4600;
   fire('scroll', { target: container });
-  assert.strictEqual(container.scrollTop, 3100, 'wheel input does not release the lock');
+  assert.strictEqual(container.scrollTop, 4600, 'wheel scroll updates the pinned position');
+  runPendingTimers();
 
   let keyPrevented = false;
   fire('keydown', {
@@ -190,14 +210,20 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
     preventDefault() { keyPrevented = true; }
   });
   assert(!keyPrevented, 'keyboard interaction is not canceled during generation');
-  container._scrollTop = 4900;
+  container._scrollTop = 4500;
   fire('scroll', { target: container });
-  assert.strictEqual(container.scrollTop, 3100, 'keyboard input does not release the lock');
+  assert.strictEqual(container.scrollTop, 4500, 'keyboard scrolling updates the pinned position');
+  runPendingTimers();
 
   generating = true;
   fire('touchmove', { cancelable: true, preventDefault() {} });
-  container.scrollTop = 2500;
-  assert.strictEqual(container.scrollTop, 3100, 'Stop indicator in shadow DOM retains the lock');
+  container._scrollTop = 2500;
+  fire('scroll', { target: container });
+  assert.strictEqual(container.scrollTop, 2500, 'Stop indicator in shadow DOM allows manual movement');
+  runPendingTimers();
+  container._scrollTop = 4990;
+  fire('scroll', { target: container });
+  assert.strictEqual(container.scrollTop, 2500, 'Stop indicator keeps the updated manual position');
 
   generating = false;
   now += 10001; // Fallback when the response stream never signals completion.
@@ -216,8 +242,10 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
   finishFetchStream({ done: true });
   await new Promise(resolve => setImmediate(resolve));
   fire('touchmove', { cancelable: true, preventDefault() {} });
-  container.scrollTop = 2200;
-  assert.strictEqual(container.scrollTop, 3100, 'short request handoff grace retains the lock');
+  container._scrollTop = 2200;
+  fire('scroll', { target: container });
+  assert.strictEqual(container.scrollTop, 2200, 'manual scrolling works during request handoff grace');
+  runPendingTimers();
   now += 401;
   fire('touchmove', { cancelable: true, preventDefault() {} });
   container.scrollTop = 2000;
