@@ -19,9 +19,10 @@ assert(activity.includes('PageScripts.SCROLL_ANCHOR'),
 const listeners = {};
 let mutationCallback;
 let generating = false;
+let now = 1000;
 const documentElement = {
   nodeType: 1,
-  querySelectorAll: () => [container, nestedScroller, promptEditor, sendButton]
+  querySelectorAll: () => [container, nestedScroller, promptEditor, sendButton, shadowHost]
 };
 
 function makeElement(tagName, attrs, initialTop) {
@@ -63,6 +64,15 @@ const nestedScroller = makeElement('section', {}, 35);
 const promptEditor = makeElement('textarea', {}, 0);
 const sendButton = makeElement('button', { 'aria-label': 'Run' }, 0);
 const stopButton = makeElement('button', { 'aria-label': 'Stop' }, 0);
+const shadowRoot = {
+  querySelectorAll(selector) {
+    if (selector === 'button, [role="button"]' && generating) return [stopButton];
+    return [];
+  },
+  querySelector() { return null; }
+};
+const shadowHost = makeElement('ai-studio-toolbar', {}, 0);
+shadowHost.shadowRoot = shadowRoot;
 
 class XMLHttpRequest {
   constructor() { this.listeners = {}; }
@@ -76,15 +86,16 @@ class MutationObserver {
   constructor(callback) { mutationCallback = callback; }
   observe() {}
 }
+class FakeDate extends Date {
+  static now() { return now; }
+}
 let finishFetchStream;
 
 const document = {
   documentElement,
   scrollingElement: container,
   body: {},
-  querySelectorAll(selector) {
-    return selector === 'button, [role="button"]' && generating ? [stopButton] : [];
-  },
+  querySelectorAll() { return []; },
   querySelector() { return null; },
   addEventListener(type, callback) {
     (listeners[type] = listeners[type] || []).push(callback);
@@ -114,6 +125,7 @@ vm.runInNewContext(match[1], {
   Element,
   XMLHttpRequest,
   MutationObserver,
+  Date: FakeDate,
   Map,
   WeakSet
 });
@@ -182,9 +194,20 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
   fire('scroll', { target: container });
   assert.strictEqual(container.scrollTop, 3100, 'keyboard input does not release the lock');
 
+  generating = true;
+  fire('touchmove', { cancelable: true, preventDefault() {} });
+  container.scrollTop = 2500;
+  assert.strictEqual(container.scrollTop, 3100, 'Stop indicator in shadow DOM retains the lock');
+
+  generating = false;
+  now += 10001; // Fallback when the response stream never signals completion.
+  fire('touchmove', { cancelable: true, preventDefault() {} });
+  container.scrollTop = 2100;
+  assert.strictEqual(container.scrollTop, 2100, 'stale request state cannot lock scrolling forever');
+
+  container.scrollTop = 3100;
   finishFetchStream({ done: true });
   await new Promise(resolve => setImmediate(resolve));
-  generating = true; // A stale site indicator must not keep the lock after the stream ends.
   fire('touchmove', { cancelable: true, preventDefault() {} });
   container.scrollTop = 2000;
   assert.strictEqual(container.scrollTop, 2000, 'manual scrolling releases lock when fetch ends');

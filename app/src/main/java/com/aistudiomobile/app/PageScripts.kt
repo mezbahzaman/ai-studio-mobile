@@ -105,7 +105,7 @@ internal object PageScripts {
           var positions = new Map();
           var observedRoots = new WeakSet();
           var activeGenerationRequests = 0;
-          var generationRequestSeen = false;
+          var generationRequestStartedAt = 0;
           var observer = new MutationObserver(onMutations);
 
           function remember(el) {
@@ -174,7 +174,6 @@ internal object PageScripts {
           function freeze() {
             positions.clear();
             frozen = true;
-            generationRequestSeen = false;
             scan(document.documentElement);
             restore();
           }
@@ -189,27 +188,42 @@ internal object PageScripts {
           }
 
           function isGenerating() {
-            if (activeGenerationRequests > 0) return true;
-            if (generationRequestSeen) return false;
-            var buttons = document.querySelectorAll('button, [role="button"]');
-            for (var i = 0; i < buttons.length; i++) {
-              var label = (
-                (buttons[i].getAttribute('aria-label') || '') + ' ' +
-                (buttons[i].textContent || '')
-              ).trim().toLowerCase();
-              if (label === 'stop' || label.indexOf('stop generating') === 0) return true;
+            var roots = [document];
+            var visited = new WeakSet();
+            while (roots.length > 0) {
+              var root = roots.pop();
+              if (!root || visited.has(root)) continue;
+              visited.add(root);
+              var buttons = root.querySelectorAll('button, [role="button"]');
+              for (var i = 0; i < buttons.length; i++) {
+                var label = (
+                  (buttons[i].getAttribute('aria-label') || '') + ' ' +
+                  (buttons[i].textContent || '')
+                ).trim().toLowerCase();
+                if (label === 'stop' || label.indexOf('stop generating') === 0) return true;
+              }
+              if (root.querySelector('[aria-busy="true"]')) return true;
+              var nodes = root.querySelectorAll('*');
+              for (var j = 0; j < nodes.length; j++) {
+                if (nodes[j].shadowRoot) roots.push(nodes[j].shadowRoot);
+              }
             }
-            return !!document.querySelector('[aria-busy="true"]');
+            if (activeGenerationRequests > 0 &&
+                Date.now() - generationRequestStartedAt < 10000) return true;
+            activeGenerationRequests = 0;
+            generationRequestStartedAt = 0;
+            return false;
           }
 
           function startGenerationRequest() {
+            if (activeGenerationRequests === 0) generationRequestStartedAt = Date.now();
             activeGenerationRequests++;
             freezeIfNeeded();
-            generationRequestSeen = true;
           }
 
           function finishGenerationRequest() {
             activeGenerationRequests = Math.max(0, activeGenerationRequests - 1);
+            if (activeGenerationRequests === 0) generationRequestStartedAt = 0;
           }
 
           function observeFetchResponse(response) {
