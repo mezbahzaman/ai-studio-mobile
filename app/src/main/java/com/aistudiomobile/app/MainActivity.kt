@@ -766,7 +766,7 @@ class MainActivity : AppCompatActivity() {
                     owner.loadUrl(
                         uri.buildUpon()
                             .scheme("https")
-                            .apply { if (uri.port == 80) port(-1) }
+                            .apply { if (uri.port == 80) authority(uri.host) }
                             .build()
                             .toString()
                     )
