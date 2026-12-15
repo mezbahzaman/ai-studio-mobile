@@ -552,7 +552,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun installDocumentScripts(view: WebView) {
         installDocumentScript(view, PageScripts.SESSION_RECOVERY, "Session recovery")
-        installDocumentScript(view, PageScripts.REPLY_SCROLL_PIN, "Reply scroll pin")
+        installDocumentScript(view, PageScripts.SCROLL_ANCHOR, "Reply scroll anchor")
     }
 
     private fun installDocumentScript(view: WebView, script: String, label: String) {
