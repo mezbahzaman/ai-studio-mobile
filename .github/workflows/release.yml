@@ -30,7 +30,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '8.14.3'
+          gradle-version: '8.14.9'
 
       - name: Read version
         id: version
@@ -54,7 +54,7 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         run: |
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            gradle wrapper --gradle-version 8.14.3
+            gradle wrapper --gradle-version 8.14.9
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add gradlew gradlew.bat gradle/wrapper/
