@@ -281,6 +281,8 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(root)
 
         setupBackHandler()
+        findViewById<View>(R.id.jumpStart).setOnClickListener { jumpToReply("start") }
+        findViewById<View>(R.id.jumpEnd).setOnClickListener { jumpToReply("end") }
         cleanupOldCaptures()
     }
 
@@ -552,7 +554,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun installDocumentScripts(view: WebView) {
         installDocumentScript(view, PageScripts.SESSION_RECOVERY, "Session recovery")
-        installDocumentScript(view, PageScripts.SCROLL_ANCHOR, "Scroll anchor")
+        installDocumentScript(view, PageScripts.JUMP, "Jump controls")
     }
 
     private fun installDocumentScript(view: WebView, script: String, label: String) {
@@ -1474,6 +1476,13 @@ class MainActivity : AppCompatActivity() {
             arrayOf(file.absolutePath),
             arrayOf(download.mime),
             null
+        )
+    }
+
+    private fun jumpToReply(where: String) {
+        if (!::webView.isInitialized) return
+        webView.evaluateJavascript(
+            "window.__aiStudioJump && window.__aiStudioJump('$where')", null
         )
     }
 

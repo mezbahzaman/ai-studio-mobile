@@ -31,7 +31,6 @@
 - 🎙️ **Mic & camera permissions** — handles web permission requests for media features
 - 📎 **File uploads** — file picker with camera capture support
 - ⬇️ **Downloads** — handles `https`, `blob:`, and `data:` downloads (chunked, size-capped)
-- 📜 **Reply scroll anchoring** — after you send a prompt, the view stays at the start of the reply while it streams instead of jumping to the end; scroll when you're ready, and the next prompt re-anchors
 - 🔒 **Origin-locked bridge** — native code is only reachable from `https://aistudio.google.com`; mic/camera are only ever granted to that origin
 - 🚪 **Sign out** — long-press the app icon → *Sign out* clears the session and cookies
 - ⌨️ **Edge-to-edge layout** — proper status/navigation bar and IME inset handling
