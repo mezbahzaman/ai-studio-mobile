@@ -1,46 +1,100 @@
-<p align="center">
-  <img src="assets/icon.png" alt="AI Studio Mobile logo" width="96" />
-</p>
+<div align="center">
+  <img src="assets/hero.webp" alt="AI Studio Mobile" width="144" />
+  <h1>AI Studio Mobile</h1>
+  <p><strong>A focused Android home for Google AI Studio.</strong></p>
+  <p>
+    Use the official AI Studio experience in a lightweight Android shell—with native navigation,
+    file handling, and a scroll experience designed for reading as responses stream.
+  </p>
+  <p>
+    <a href="https://github.com/mezbahzaman/ai-studio-mobile/releases/latest"><strong>Download the latest release</strong></a>
+    ·
+    <a href="https://aistudio.google.com/">Open Google AI Studio</a>
+    ·
+    <a href="https://github.com/mezbahzaman/ai-studio-mobile/issues">Report an issue</a>
+  </p>
+  <p>
+    <a href="https://github.com/mezbahzaman/ai-studio-mobile/actions/workflows/build.yml">
+      <img src="https://github.com/mezbahzaman/ai-studio-mobile/actions/workflows/build.yml/badge.svg?branch=main" alt="Build status" />
+    </a>
+    <a href="https://github.com/mezbahzaman/ai-studio-mobile/releases/latest">
+      <img src="https://img.shields.io/github/v/release/mezbahzaman/ai-studio-mobile?display_name=tag" alt="Latest release" />
+    </a>
+    <a href="LICENSE">
+      <img src="https://img.shields.io/github/license/mezbahzaman/ai-studio-mobile" alt="MIT License" />
+    </a>
+    <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0 and newer" />
+  </p>
+</div>
 
-# AI Studio Mobile
+---
 
-A lightweight Android client for [Google AI Studio](https://aistudio.google.com).
+## About
 
-AI Studio Mobile wraps the official AI Studio web app in a native Android shell, so you can use it like an app instead of a browser tab: it stays signed in, opens AI Studio links directly, handles file uploads and downloads, and recovers gracefully from network and session errors. It adds no interface of its own on top of AI Studio — what you see is the real product, full screen.
+AI Studio Mobile wraps the **official Google AI Studio website** in an Android app. It keeps the
+real AI Studio interface front and center while adding the platform integrations that make it
+comfortable to use on a phone: persistent sign-in, Android link handling, file pickers, downloads,
+and recovery from common WebView and network failures.
 
-> **Unofficial project.** AI Studio Mobile is not affiliated with, endorsed by, or sponsored by Google. Google AI Studio is a trademark of Google LLC. Availability of AI Studio depends on your Google account and region.
+This project does not provide or modify AI Studio itself. Features and availability are determined
+by Google, your account, and your region.
 
-## Download
+## Highlights
 
-Get the latest APK from the [Releases page](https://github.com/mezbahzaman/ai-studio-mobile/releases).
+| Area | What you get |
+| --- | --- |
+| **AI Studio experience** | The official site in a focused, full-screen Android WebView. |
+| **Reading responses** | Keep your place while a response streams; manual scrolling remains available during generation. |
+| **Sign-in and links** | Persistent WebView sign-in, in-app OAuth popups, and direct handling of AI Studio links. |
+| **Files** | Upload files or capture photos and video; save web, blob, and data URL downloads to `Downloads/AI Studio`. |
+| **Voice and Live** | Microphone and camera access can be granted to AI Studio after Android permission approval. |
+| **Recovery** | Retry screens for network errors, supported-region detection, stale session recovery, and renderer-crash handling. |
+| **Native fit** | Android back navigation, edge-to-edge dark UI, system font scaling, and pinch-to-zoom support. |
 
-- Requires Android 8.0 (API 26) or newer.
-- Install the APK directly; no account is needed beyond your Google sign-in inside the app.
-- Updates install over previous versions. Every release is signed with the same key and includes a SHA-256 checksum file you can verify against.
+## Install
 
-## Features
+1. Open [Releases](https://github.com/mezbahzaman/ai-studio-mobile/releases/latest) and download the latest APK.
+2. Verify the download with the accompanying `.sha256` file if desired:
 
-- **Persistent Google sign-in** — session cookies are kept between launches, with popup/OAuth flows handled in-app.
-- **Native navigation** — Android back gesture and button follow WebView history; external links open in Chrome Custom Tabs.
-- **File uploads** — attach files from storage or capture photos and video with the camera.
-- **Downloads** — `https:`, `blob:`, and `data:` downloads are saved to `Downloads/AI Studio`, streamed in chunks with a size cap so large exports cannot exhaust memory. Non-ASCII filenames are preserved.
-- **Microphone and camera** — web permission requests are honoured for AI Studio's voice and Live features, and only ever for the `aistudio.google.com` origin.
-- **Session recovery** — if AI Studio's cached session token goes stale (the "Permission denied / Failed to generate content" error), the app reloads once automatically instead of leaving every prompt broken.
-- **Error handling** — offline and crash screens with retry, region-block detection, and automatic recovery if the WebView renderer is killed.
-- **Sign out** — long-press the app icon and choose *Sign out* to clear the session and cookies.
-- **Edge-to-edge dark UI** — proper status/navigation bar and keyboard inset handling, system font-size respected, pinch zoom supported.
+   ```bash
+   sha256sum -c ai-studio-mobile-v1.2.12.apk.sha256
+   ```
+
+   On macOS, use `shasum -a 256 -c ai-studio-mobile-v1.2.12.apk.sha256`.
+
+3. Install the APK. Android may ask you to allow installation from your browser or file manager.
+4. Open the app and sign in to Google AI Studio.
+
+**Requirements:** Android 8.0 (API 26) or newer. AI Studio access still requires a supported
+Google account and region.
+
+For updates, install a newer APK over the existing app. Official releases are signed for in-place
+updates and include a SHA-256 checksum.
 
 ## Privacy and security
 
-- The app contains no analytics, advertising, or tracking of any kind.
-- Your Google session lives only in the app's private WebView storage. App data is excluded from cloud backup and device-to-device transfer.
-- Native code is reachable from web content only through an origin-locked bridge that accepts messages solely from `https://aistudio.google.com` in the main frame.
-- Navigation is restricted to an exact allowlist of Google hosts over HTTPS; everything else opens in the browser. Mixed content, file access, and geolocation are disabled, and SSL errors are never bypassed.
-- Permissions requested: Internet, network state, microphone, and camera (the last two only when you use features that need them), plus legacy storage access on Android 9 and older for saving downloads.
+- No analytics, advertising, or tracking are included.
+- Google sign-in data stays in the app's private WebView storage. App data is excluded from cloud
+  backup and device transfer.
+- The JavaScript-to-native message bridge is restricted to the verified AI Studio HTTPS origin and
+  main frame.
+- In-app navigation uses an exact host allowlist over HTTPS. Other web links open outside the
+  signed-in WebView; unsafe schemes, mixed content, local file access, and geolocation are blocked.
+- Microphone and camera requests are limited to AI Studio and require Android runtime permission.
+- SSL certificate errors are never bypassed.
 
-## Building from source
+The app requests network access, network-state access, microphone and camera permissions for
+features that need them, and legacy storage permission on Android 9 and older for downloads.
 
-Requirements: JDK 17 and the Android SDK (platform 36). The Gradle wrapper is included.
+## Build from source
+
+### Requirements
+
+- JDK 17
+- Android SDK Platform 36
+- Node.js for the scroll-anchor regression test
+
+The Gradle wrapper is included.
 
 ```bash
 git clone https://github.com/mezbahzaman/ai-studio-mobile.git
@@ -50,9 +104,20 @@ cd ai-studio-mobile
 
 The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-### Release builds and signing
+### Tests and lint
 
-Release signing uses your own keystore, which is never committed to the repository. Configure it either with a gitignored `keystore.properties` file in the project root:
+```bash
+./gradlew testDebugUnitTest lintDebug lintRelease
+node tools/scroll-anchor.test.js
+```
+
+The GitHub Actions build runs unit tests, Android lint, debug assembly, and the scroll regression
+test on pushes to `main` and pull requests.
+
+### Release signing
+
+Release builds must use the project's release keystore. Configure it locally in a gitignored
+`keystore.properties` file:
 
 ```properties
 storeFile=/path/to/release.keystore
@@ -61,44 +126,44 @@ keyAlias=...
 keyPassword=...
 ```
 
-or with the `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD` environment variables (this is how CI signs official releases, from repository secrets). Without a configured keystore, release builds fall back to the debug key and Gradle warns not to publish the result — Android only accepts updates signed with the same key as the installed app, so keep a backup of your keystore.
+Alternatively, set `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`.
+Without a release keystore, Gradle signs a local release build with the debug key; **do not
+distribute that APK**. Keep the official release key private and backed up—Android requires the
+same signing identity for app updates.
 
 ```bash
 ./gradlew assembleRelease
 ```
 
-### Tests and lint
+The repository's Release workflow builds and validates signed APKs, verifies their signatures, and
+publishes the APK and checksum to GitHub Releases when the app version changes on `main` or the
+workflow is run manually.
 
-```bash
-./gradlew testDebugUnitTest lintDebug lintRelease
-node tools/scroll-anchor.test.js
-```
-
-CI runs these on every push and pull request. Pushing a version bump to `main` (or running the Release workflow manually) builds, lints, signature-verifies, and publishes a signed APK with its SHA-256 checksum as a GitHub Release.
-
-## Tech stack
-
-- Kotlin, single-activity architecture
-- AndroidX (Core, AppCompat, Activity, Lifecycle, Browser, WebKit) and Material 3
-- Android WebView with document-start scripts for session recovery and reply scroll pinning
-- Gradle 8.14.9, Android Gradle Plugin 8.13.2, compile/target SDK 36, min SDK 26
-
-## Project structure
+## Project layout
 
 ```text
 app/src/main/java/com/aistudiomobile/app/
-  MainActivity.kt   WebView shell, navigation, downloads, permissions, recovery
-  AppLogic.kt       Pure helpers (host allowlist, filenames, accept types)
-  PageScripts.kt    Scripts injected into aistudio.google.com only
-app/src/main/res/   Layouts, themes, strings, backup and shortcut rules
-app/src/test/       Unit tests
-.github/workflows/  CI build and signed release workflows
+  MainActivity.kt    Android shell, WebView lifecycle, navigation, permissions, downloads
+  AppLogic.kt        Host/origin rules and other pure app helpers
+  DataUrlDecoder.kt  Streaming, byte-preserving data URL decoding
+  PageScripts.kt     AI Studio-only session and scroll behavior
+app/src/main/res/    Layouts, themes, icons, backup rules, and app shortcuts
+app/src/test/        JVM unit tests
+tools/               WebView scroll behavior regression test
+.github/workflows/   CI build and signed release workflows
 ```
 
 ## Contributing
 
-Issues and pull requests are welcome. Please keep changes focused, run the tests and lint before submitting, and do not commit keystores, `keystore.properties`, or any credentials.
+Bug reports and focused pull requests are welcome. Before opening a pull request, run the tests and
+lint above and describe the behavior you verified. Never commit signing keys, `keystore.properties`,
+credentials, or personal data.
+
+## Disclaimer
+
+AI Studio Mobile is an independent, unofficial project. It is not affiliated with, endorsed by, or
+sponsored by Google. Google AI Studio and Google are trademarks of Google LLC.
 
 ## License
 
-[MIT](LICENSE)
+Distributed under the [MIT License](LICENSE).
