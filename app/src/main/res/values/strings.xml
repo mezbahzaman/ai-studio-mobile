@@ -30,4 +30,8 @@
     <string name="clear_session_long">Sign out and clear session</string>
     <string name="session_cleared">Signed out. Session cleared.</string>
     <string name="loading">Loading</string>
+    <string name="app_links_title">Open AI Studio links in this app</string>
+    <string name="app_links_message">Android opens website links in the browser until this app is allowed to handle aistudio.google.com. Turn on AI Studio links for AI Studio Mobile, then tap a link again.</string>
+    <string name="app_links_settings">Open settings</string>
+    <string name="app_links_later">Not now</string>
 </resources>

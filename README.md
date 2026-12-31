@@ -45,7 +45,7 @@ by Google, your account, and your region.
 | --- | --- |
 | **AI Studio experience** | The official site in a focused, full-screen Android WebView. |
 | **Reading responses** | Keep your place while a response streams; manual scrolling remains available during generation. |
-| **Sign-in and links** | Persistent WebView sign-in, in-app OAuth popups, and direct handling of AI Studio links. |
+| **Sign-in and links** | Persistent WebView sign-in, in-app OAuth popups, and AI Studio link handling after Android allows this app to open `aistudio.google.com`. |
 | **Files** | Upload files or capture photos and video; save web, blob, and data URL downloads to `Downloads/AI Studio`. |
 | **Voice and Live** | Microphone and camera access can be granted to AI Studio after Android permission approval. |
 | **Recovery** | Retry screens for network errors, supported-region detection, stale session recovery, and renderer-crash handling. |
@@ -57,13 +57,14 @@ by Google, your account, and your region.
 2. Verify the download with the accompanying `.sha256` file if desired:
 
    ```bash
-   sha256sum -c ai-studio-mobile-v1.2.12.apk.sha256
+   sha256sum -c ai-studio-mobile-v1.2.13.apk.sha256
    ```
 
-   On macOS, use `shasum -a 256 -c ai-studio-mobile-v1.2.12.apk.sha256`.
+   On macOS, use `shasum -a 256 -c ai-studio-mobile-v1.2.13.apk.sha256`.
 
 3. Install the APK. Android may ask you to allow installation from your browser or file manager.
 4. Open the app and sign in to Google AI Studio.
+5. On Android 12 or newer, allow this app to open AI Studio links: **Settings → Apps → AI Studio Mobile → Open by default**, then enable `aistudio.google.com`. The app also offers this step after the first successful load. Until then, tapped AI Studio links open in the browser.
 
 **Requirements:** Android 8.0 (API 26) or newer. AI Studio access still requires a supported
 Google account and region.
@@ -143,10 +144,11 @@ workflow is run manually.
 
 ```text
 app/src/main/java/com/aistudiomobile/app/
-  MainActivity.kt    Android shell, WebView lifecycle, navigation, permissions, downloads
-  AppLogic.kt        Host/origin rules and other pure app helpers
-  DataUrlDecoder.kt  Streaming, byte-preserving data URL decoding
-  PageScripts.kt     AI Studio-only session and scroll behavior
+  MainActivity.kt          Android shell, WebView lifecycle, navigation, permissions, downloads
+  ClearSessionActivity.kt  Private launcher shortcut that clears the signed-in session
+  AppLogic.kt              Host/origin rules and other pure app helpers
+  DataUrlDecoder.kt        Streaming, byte-preserving data URL decoding
+  PageScripts.kt           AI Studio-only session and scroll behavior
 app/src/main/res/    Layouts, themes, icons, backup rules, and app shortcuts
 app/src/test/        JVM unit tests
 tools/               WebView scroll behavior regression test

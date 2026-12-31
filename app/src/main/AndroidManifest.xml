@@ -57,7 +57,10 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Open AI Studio links in the app instead of a browser tab. -->
+            <!-- Open AI Studio links in the app instead of a browser tab.
+                 This unofficial app cannot verify Google's domain, so Android
+                 12+ opens these links in the browser until the user associates
+                 aistudio.google.com with the app in system settings. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -66,15 +69,18 @@
                     android:scheme="https"
                     android:host="aistudio.google.com" />
             </intent-filter>
-            <!-- Launcher shortcut: sign out and clear the WebView session. -->
-            <intent-filter>
-                <action android:name="com.aistudiomobile.app.CLEAR_SESSION" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Launcher shortcut target. Unexported so other apps cannot sign the user out. -->
+        <activity
+            android:name=".ClearSessionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

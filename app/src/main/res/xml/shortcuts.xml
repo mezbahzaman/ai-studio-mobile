@@ -9,6 +9,6 @@
         <intent
             android:action="com.aistudiomobile.app.CLEAR_SESSION"
             android:targetPackage="com.aistudiomobile.app"
-            android:targetClass="com.aistudiomobile.app.MainActivity" />
+            android:targetClass="com.aistudiomobile.app.ClearSessionActivity" />
     </shortcut>
 </shortcuts>

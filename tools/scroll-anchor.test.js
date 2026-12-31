@@ -23,16 +23,21 @@ let now = 1000;
 let nextTimerId = 0;
 let fullPageScans = 0;
 const timers = new Map();
-function fakeSetTimeout(callback) {
+function fakeSetTimeout(callback, delay) {
   const timerId = ++nextTimerId;
-  timers.set(timerId, callback);
+  timers.set(timerId, { callback, delay: delay || 0 });
   return timerId;
 }
 function fakeClearTimeout(timerId) { timers.delete(timerId); }
-function runPendingTimers() {
-  const callbacks = Array.from(timers.values());
-  timers.clear();
-  callbacks.forEach(callback => callback());
+function runPendingTimers(maxDelay = 180) {
+  const due = [];
+  for (const [timerId, timer] of timers.entries()) {
+    if (timer.delay <= maxDelay) {
+      due.push(timer.callback);
+      timers.delete(timerId);
+    }
+  }
+  due.forEach(callback => callback());
 }
 const documentElement = {
   nodeType: 1,
@@ -295,6 +300,29 @@ const pathEvent = el => ({ target: el, composedPath: () => [el, document] });
   dynamicScroller._scrollTop = 400;
   fire('scroll', { target: dynamicScroller });
   assert.strictEqual(dynamicScroller.scrollTop, 20, 'new scrollers are captured during a response');
+
+  generating = false;
+  now += 300;
+  fire('touchmove', { cancelable: true, preventDefault() {} });
+  container.scrollTop = 900;
+  fire('pointerdown', pathEvent(sendButton));
+  container.scrollTop = 4900;
+  assert.strictEqual(container.scrollTop, 900, 'unused send still locks immediately');
+  await window.fetch('https://aistudio.google.com/GenerateContent');
+  runPendingTimers(2000);
+  container.scrollTop = 4900;
+  assert.strictEqual(container.scrollTop, 900, 'generation keeps the lock past the unused-send timeout');
+  finishFetchStream({ done: true });
+  await new Promise(resolve => setImmediate(resolve));
+  now += 401;
+  fire('touchmove', { cancelable: true, preventDefault() {} });
+  container.scrollTop = 900;
+  fire('pointerdown', pathEvent(sendButton));
+  container.scrollTop = 4900;
+  assert.strictEqual(container.scrollTop, 900, 'unused send still locks immediately');
+  runPendingTimers(2000);
+  container.scrollTop = 1400;
+  assert.strictEqual(container.scrollTop, 1400, 'lock releases if generation never starts');
 
   console.log('scroll-anchor: all assertions passed');
 })().catch(error => {
