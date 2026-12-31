@@ -112,6 +112,7 @@ internal object PageScripts {
           var generationRequestCompletedAt = 0;
           var generatingIndicatorCache = false;
           var generatingIndicatorCheckedAt = 0;
+          var freezeWatchdog = null;
           var observer = new MutationObserver(onMutations);
 
           function remember(el) {
@@ -190,6 +191,21 @@ internal object PageScripts {
             restoring = false;
           }
 
+          function clearFreezeWatchdog() {
+            if (freezeWatchdog !== null) {
+              clearTimeout(freezeWatchdog);
+              freezeWatchdog = null;
+            }
+          }
+
+          function scheduleFreezeWatchdog() {
+            clearFreezeWatchdog();
+            freezeWatchdog = setTimeout(function () {
+              freezeWatchdog = null;
+              if (frozen && !isGenerating()) release();
+            }, 2000);
+          }
+
           function freeze() {
             positions.clear();
             frozen = true;
@@ -202,6 +218,7 @@ internal object PageScripts {
             generationRequestCompletedAt = 0;
             scan(document.documentElement);
             restore();
+            scheduleFreezeWatchdog();
           }
 
           function freezeIfNeeded() {
@@ -215,6 +232,7 @@ internal object PageScripts {
               clearTimeout(manualScrollTimer);
               manualScrollTimer = null;
             }
+            clearFreezeWatchdog();
             positions.clear();
           }
 
@@ -282,6 +300,7 @@ internal object PageScripts {
             if (activeGenerationRequests === 0) generationRequestStartedAt = Date.now();
             activeGenerationRequests++;
             freezeIfNeeded();
+            clearFreezeWatchdog();
             trackedGenerationRequest = true;
             generationRequestCompletedAt = 0;
             generatingIndicatorCheckedAt = 0;

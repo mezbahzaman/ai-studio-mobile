@@ -102,4 +102,17 @@ internal object AppLogic {
         if (acceptTypes.isEmpty()) return true
         return acceptTypes.any { it == "*/*" || it == "$kind/*" || it.startsWith("$kind/") }
     }
+
+    /** Constant-time equality for the in-app sign-out shortcut token. */
+    fun tokensMatch(expected: String?, actual: String?): Boolean {
+        if (expected.isNullOrEmpty() || actual.isNullOrEmpty()) return false
+        val left = expected.toByteArray(Charsets.UTF_8)
+        val right = actual.toByteArray(Charsets.UTF_8)
+        if (left.size != right.size) return false
+        var diff = 0
+        for (index in left.indices) {
+            diff = diff or (left[index].toInt() xor right[index].toInt())
+        }
+        return diff == 0
+    }
 }

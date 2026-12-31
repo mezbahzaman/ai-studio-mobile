@@ -88,22 +88,27 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
-    private companion object {
-        const val TAG = "AIStudioMobile"
-        const val HOME_URL = "https://aistudio.google.com/"
-        const val AI_STUDIO_ORIGIN = "https://aistudio.google.com"
-        const val SPLASH_TIMEOUT_MS = 1_100L
-        const val WEB_STATE = "ai_studio_web_state"
+    internal companion object {
         const val ACTION_CLEAR_SESSION = "com.aistudiomobile.app.CLEAR_SESSION"
-        const val SESSION_RECOVERY_MIN_INTERVAL_MS = 180_000L
-        const val MAX_BLOB_BYTES = 256L * 1024 * 1024
-        const val MAX_BLOB_CHUNK_BASE64_CHARS = 64 * 1024
-        const val MAX_DATA_URL_CHARS = 96 * 1024 * 1024
-        const val CAPTURE_MAX_AGE_MS = 24L * 60 * 60 * 1000
+        const val EXTRA_CLEAR_SESSION_TOKEN = "clear_session_token"
+        const val SESSION_PREFS = "session"
+        const val KEY_CLEAR_SESSION_TOKEN = "clear_session_token"
+        private const val TAG = "AIStudioMobile"
+        private const val HOME_URL = "https://aistudio.google.com/"
+        private const val AI_STUDIO_ORIGIN = "https://aistudio.google.com"
+        private const val SPLASH_TIMEOUT_MS = 1_100L
+        private const val WEB_STATE = "ai_studio_web_state"
+        private const val KEY_APP_LINK_PROMPT_SHOWN = "app_link_prompt_shown"
+        private const val SESSION_RECOVERY_MIN_INTERVAL_MS = 180_000L
+        private const val MAX_BLOB_BYTES = 256L * 1024 * 1024
+        private const val MAX_BLOB_CHUNK_BASE64_CHARS = 64 * 1024
+        private const val MAX_DATA_URL_CHARS = 96 * 1024 * 1024
+        private const val CAPTURE_MAX_AGE_MS = 24L * 60 * 60 * 1000
 
         // WebView startup and cookie persistence outlive any one Activity.
         // Keep them off the download queue.
         val webWorker = Executors.newSingleThreadExecutor()
+
     }
 
     private lateinit var root: View
@@ -303,6 +308,7 @@ class MainActivity : AppCompatActivity() {
         if (intent == null) return
         when {
             intent.action == ACTION_CLEAR_SESSION -> {
+                if (!isAuthorizedClearSession(intent)) return
                 if (coldStart || !::webView.isInitialized) {
                     pendingClearSession = true
                     pendingWebState = null
@@ -433,7 +439,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                if (!progress.isIndeterminate) progress.progress = 0
+                progress.isIndeterminate = false
+                progress.progress = 0
                 progress.isVisible = true
                 val pageUri = url?.let { Uri.parse(it) }
                 if (!AppLogic.isMediaPermissionOrigin(
@@ -466,6 +473,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     regionBlocked = false
                     if (url != null) currentUrl = url
+                    maybePromptForAppLinks()
                 }
             }
 
@@ -668,6 +676,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
             val bar = if (popup) popupBar ?: return else progress
+            if (!popup) bar.isIndeterminate = false
             bar.isVisible = newProgress < 100 && (popup || offlineView?.isVisible != true)
             if (bar.isVisible) bar.setProgressCompat(newProgress, false)
         }
@@ -1544,6 +1553,7 @@ class MainActivity : AppCompatActivity() {
     private fun retry() {
         hideOffline()
         if (!::webView.isInitialized) {
+            progress.isIndeterminate = true
             progress.isVisible = true
             startWebEngine()
             return
@@ -1587,8 +1597,52 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isAuthorizedClearSession(intent: Intent): Boolean {
+        val token = intent.getStringExtra(EXTRA_CLEAR_SESSION_TOKEN)
+        val expected = getSharedPreferences(SESSION_PREFS, MODE_PRIVATE)
+            .getString(KEY_CLEAR_SESSION_TOKEN, null)
+        return AppLogic.tokensMatch(expected, token)
+    }
+
+    private fun consumeClearSessionToken() {
+        getSharedPreferences(SESSION_PREFS, MODE_PRIVATE)
+            .edit()
+            .remove(KEY_CLEAR_SESSION_TOKEN)
+            .apply()
+        intent?.removeExtra(EXTRA_CLEAR_SESSION_TOKEN)
+    }
+
+    private fun maybePromptForAppLinks() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        if (isFinishing || isDestroyed || regionBlocked) return
+        val prefs = getSharedPreferences(SESSION_PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_APP_LINK_PROMPT_SHOWN, false)) return
+        prefs.edit().putBoolean(KEY_APP_LINK_PROMPT_SHOWN, true).apply()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.app_links_title)
+            .setMessage(R.string.app_links_message)
+            .setPositiveButton(R.string.app_links_settings) { _, _ -> openAppLinkSettings() }
+            .setNegativeButton(R.string.app_links_later, null)
+            .show()
+    }
+
+    private fun openAppLinkSettings() {
+        try {
+            startActivity(
+                Intent(
+                    android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS,
+                    Uri.fromParts("package", packageName, null)
+                )
+            )
+        } catch (t: Throwable) {
+            openAppSettings()
+        }
+    }
+
     private fun clearSession() {
         if (!::webView.isInitialized) return
+        consumeClearSessionToken()
+        pendingClearSession = false
         dismissPopup()
         cancelPendingWebViewRequests(webView)
         sessionKeepAwake = false

@@ -90,6 +90,16 @@ class AppLogicTest {
     }
 
     @Test
+    fun clearSessionTokensMustMatchExactly() {
+        assertTrue(AppLogic.tokensMatch("abc-123", "abc-123"))
+        assertFalse(AppLogic.tokensMatch("abc-123", "abc-124"))
+        assertFalse(AppLogic.tokensMatch("abc-123", "abc-1234"))
+        assertFalse(AppLogic.tokensMatch(null, "abc-123"))
+        assertFalse(AppLogic.tokensMatch("abc-123", null))
+        assertFalse(AppLogic.tokensMatch("", "abc-123"))
+    }
+
+    @Test
     fun dataUrlPayloadPreservesPercentEncodedBinaryBytes() {
         val output = ByteArrayOutputStream()
         val url = "data:application/octet-stream,A%00%FF"
